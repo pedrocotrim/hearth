@@ -50,12 +50,14 @@ func noticeText(code string) string {
 		return "You've joined the household."
 	case "bill":
 		return "Bill recorded."
-	case "payment":
-		return "Payment recorded."
 	case "paid":
 		return "Share marked as paid."
 	case "unpaid":
 		return "Share marked as not paid."
+	case "cancelled":
+		return "Bill marked as cancelled / reimbursed."
+	case "restored":
+		return "Bill restored."
 	case "deleted":
 		return "Bill deleted."
 	case "invite":
@@ -145,12 +147,17 @@ func presentBillRow(b store.Bill, selfID, currency string) BillRow {
 	}
 }
 
-func presentBill(b store.Bill, selfID, currency string, canDelete bool) BillDetail {
+func presentBill(b store.Bill, selfID, currency string, canDelete, canCancel, canRestore bool) BillDetail {
 	status := b.Status()
-	awaiting := b.PaidByParticipantID == ""
+	cancelled := b.Cancelled()
+	awaiting := !cancelled && b.PaidByParticipantID == ""
 	payer := "Not paid yet"
 	if b.PaidByName != "" {
 		payer = b.PaidByName
+	}
+	cancelledOn := ""
+	if b.CancelledAt != nil {
+		cancelledOn = b.CancelledAt.In(time.Local).Format("Jan 2, 2006")
 	}
 	detail := BillDetail{
 		ID:            b.ID,
@@ -169,11 +176,15 @@ func presentBill(b store.Bill, selfID, currency string, canDelete bool) BillDeta
 		Notes:         b.Notes,
 		SplitLabel:    splitLabel(b.SplitMethod),
 		Recorded:      b.CreatedAt.In(time.Local).Format("Jan 2, 2006"),
+		Cancelled:     cancelled,
+		CancelledOn:   cancelledOn,
 		CanDelete:     canDelete,
+		CanCancel:     canCancel,
+		CanRestore:    canRestore,
 		ShowWeights:   b.SplitMethod == "weights",
 	}
 	for _, sh := range b.Shares {
-		covered := !awaiting && sh.ParticipantID == b.PaidByParticipantID
+		covered := !cancelled && !awaiting && sh.ParticipantID == b.PaidByParticipantID
 		paidLabel := "Not paid"
 		leftLabel := "Not paid"
 		switch {
@@ -184,6 +195,9 @@ func presentBill(b store.Bill, selfID, currency string, canDelete bool) BillDeta
 			paidLabel = "Paid"
 			leftLabel = "Settled"
 		}
+		if cancelled {
+			leftLabel = "Cancelled"
+		}
 		detail.Shares = append(detail.Shares, ShareRow{
 			UserID:   sh.ParticipantID,
 			Name:     sh.Name,
@@ -192,8 +206,8 @@ func presentBill(b store.Bill, selfID, currency string, canDelete bool) BillDeta
 			Left:     leftLabel,
 			Weight:   sh.Weight,
 			Covered:  covered,
-			Payable:  !covered && !sh.Paid,
-			CanClear: !covered && sh.Paid,
+			Payable:  !cancelled && !covered && !sh.Paid,
+			CanClear: !cancelled && !covered && sh.Paid,
 		})
 	}
 	return detail
@@ -383,6 +397,9 @@ func reduceDebtItems(items []itemizedDebtEntry, indices []int, amount int64) {
 }
 
 func yourShare(b store.Bill, selfID, currency string) string {
+	if b.Cancelled() {
+		return "Cancelled"
+	}
 	var share *store.Share
 	for i := range b.Shares {
 		if b.Shares[i].ParticipantID == selfID {
@@ -408,7 +425,7 @@ func yourShare(b store.Bill, selfID, currency string) string {
 func contributions(bills []store.Bill) map[string]int64 {
 	out := map[string]int64{}
 	for _, b := range bills {
-		if b.PaidByParticipantID == "" {
+		if b.Cancelled() || b.PaidByParticipantID == "" {
 			continue
 		}
 		var othersPaid int64
@@ -454,15 +471,20 @@ func spendingChart(bills []store.Bill, mode, currency string) string {
 	}
 	names := map[string]string{}
 	var start, end time.Time
+	hasAny := false
 	byMonth := map[string]*bucket{}
-	for i, b := range bills {
+	for _, b := range bills {
+		if b.Cancelled() {
+			continue
+		}
 		month := time.Date(b.PeriodStart.Year(), b.PeriodStart.Month(), 1, 0, 0, 0, 0, time.Local)
-		if i == 0 || month.Before(start) {
+		if !hasAny || month.Before(start) {
 			start = month
 		}
-		if i == 0 || month.After(end) {
+		if !hasAny || month.After(end) {
 			end = month
 		}
+		hasAny = true
 		key := month.Format("2006-01")
 		slot := byMonth[key]
 		if slot == nil {
@@ -474,6 +496,9 @@ func spendingChart(bills []store.Bill, mode, currency string) string {
 			names[sh.ParticipantID] = sh.Name
 			slot.people[sh.ParticipantID] += sh.AmountCents
 		}
+	}
+	if !hasAny {
+		return ""
 	}
 	people := make([]chartPerson, 0, len(names))
 	for id, name := range names {
@@ -551,7 +576,7 @@ func formatPeriod(start, end time.Time) string {
 }
 
 func dueClass(due time.Time, status string) string {
-	if status == billing.StatusSettled {
+	if status == billing.StatusSettled || status == billing.StatusCancelled {
 		return ""
 	}
 	now := time.Now()
@@ -570,6 +595,8 @@ func statusLabel(status string) string {
 		return "Settling"
 	case billing.StatusSettled:
 		return "Settled"
+	case billing.StatusCancelled:
+		return "Cancelled"
 	default:
 		return status
 	}

@@ -221,9 +221,18 @@ tr:last-child td { border-bottom: 0; }
 .status.unpaid { background: var(--paper-deep); }
 .status.open { background: var(--warn-bg); color: var(--copper-dark); }
 .status.settled { background: var(--green-bg); color: var(--green); }
+.status.cancelled { background: var(--paper-deep); color: var(--muted); text-decoration: line-through; }
 .overdue { color: var(--danger); }
-.pay { display: flex; gap: 8px; align-items: center; }
-.pay input { min-width: 90px; }
+.confirm-dialog {
+  width: min(420px, calc(100% - 32px));
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+.confirm-dialog::backdrop { background: rgba(36, 28, 22, 0.45); }
 .invite-box input { font-family: Consolas, "Segoe UI Mono", monospace; font-size: 0.85rem; }
 
 @media (max-width: 860px) {

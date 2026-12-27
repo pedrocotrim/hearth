@@ -38,7 +38,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	v.OwedToYou = money.Format(owed, sc.Household.Currency)
 	var attention []store.Bill
 	for _, bill := range bills {
-		if bill.Status() != billing.StatusSettled {
+		if bill.Status() != billing.StatusSettled && bill.Status() != billing.StatusCancelled {
 			attention = append(attention, bill)
 		}
 	}

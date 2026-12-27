@@ -143,6 +143,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /bills/{billID}", s.auth(s.showBill))
 	mux.HandleFunc("POST /bills/{billID}/paid", s.auth(s.postSharePaid))
 	mux.HandleFunc("POST /bills/{billID}/pay-provider", s.auth(s.postProviderPaid))
+	mux.HandleFunc("POST /bills/{billID}/cancel", s.auth(s.postCancelBill))
+	mux.HandleFunc("POST /bills/{billID}/restore", s.auth(s.postRestoreBill))
 	mux.HandleFunc("POST /bills/{billID}/delete", s.auth(s.postDeleteBill))
 
 	var handler http.Handler = mux

@@ -82,14 +82,14 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 5 {
+	if version >= 6 {
 		return nil
 	}
 	if version == 0 {
 		if err := execScript(ctx, s.db, schemaSQL); err != nil {
 			return err
 		}
-		_, err := s.db.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (5, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
+		_, err := s.db.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (6, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
 		return err
 	}
 	if version < 2 {
@@ -114,8 +114,24 @@ func (s *Store) migrate(ctx context.Context) error {
 		if err := s.migrateV5(ctx); err != nil {
 			return err
 		}
-		_, err := s.db.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (5, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
+		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (5, ?)`, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
+	}
+	if version < 6 {
+		if err := s.migrateV6(ctx); err != nil {
+			return err
+		}
+		_, err := s.db.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (6, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
 		return err
+	}
+	return nil
+}
+
+func (s *Store) migrateV6(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `ALTER TABLE bills ADD COLUMN cancelled_at TEXT`)
+	if err != nil {
+		return fmt.Errorf("migrate v6: %w", err)
 	}
 	return nil
 }

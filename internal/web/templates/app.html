@@ -93,6 +93,16 @@
       </main>
     </div>
   </div>
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
+    <form method="dialog" class="stack">
+      <h2 id="confirm-title">Please confirm</h2>
+      <p data-confirm-message></p>
+      <div class="cluster">
+        <button class="btn" value="cancel" type="submit">Cancel</button>
+        <button class="btn danger" value="confirm" type="submit">Confirm</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>
 {{end}}
@@ -328,6 +338,7 @@
   <a class="{{if eq .Filter "unpaid"}}on{{end}}" href="/bills?status=unpaid">Not paid</a>
   <a class="{{if eq .Filter "open"}}on{{end}}" href="/bills?status=open">Settling</a>
   <a class="{{if eq .Filter "settled"}}on{{end}}" href="/bills?status=settled">Settled</a>
+  <a class="{{if eq .Filter "cancelled"}}on{{end}}" href="/bills?status=cancelled">Cancelled</a>
 </div>
 {{if .BillRows}}
 {{template "bill-table" .}}
@@ -477,12 +488,15 @@
   </div>
   <div class="cluster">
     <a class="btn" href="/bills/new?from={{.Bill.ID}}">Copy</a>
-    {{if .IsOwner}}<a class="btn" href="/bills/{{.Bill.ID}}/edit">Edit</a>{{end}}
+    {{if and .IsOwner (not .Bill.Cancelled)}}<a class="btn" href="/bills/{{.Bill.ID}}/edit">Edit</a>{{end}}
     <span class="status {{.Bill.Status}}">{{.Bill.StatusLabel}}</span>
     <strong class="num total">{{.Bill.Amount}}</strong>
   </div>
 </header>
 {{template "alert" .}}
+{{if .Bill.Cancelled}}
+<p class="notice" role="status">Cancelled / reimbursed on {{.Bill.CancelledOn}}. Excluded from balances and spending.</p>
+{{end}}
 <section class="panel stack">
   <p><span class="muted">Paid the provider</span> {{.Bill.Payer}}</p>
   <p><span class="muted">Split</span> {{.Bill.SplitLabel}}</p>
@@ -545,11 +559,30 @@
     </tbody>
   </table>
 </div>
-{{if .Bill.CanDelete}}
-<form method="post" action="/bills/{{.Bill.ID}}/delete" hx-confirm="Delete this bill? This cannot be undone.">
-  <input type="hidden" name="_csrf" value="{{.CSRF}}">
-  <button class="btn danger" type="submit">Delete bill</button>
-</form>
+{{if .Bill.Cancelled}}
+  {{if .Bill.CanRestore}}
+  <div class="cluster">
+    <form method="post" action="/bills/{{.Bill.ID}}/restore" hx-confirm="Restore this bill to active balances?">
+      <input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <button class="btn" type="submit">Restore bill</button>
+    </form>
+  </div>
+  {{end}}
+{{else if or .Bill.CanCancel .Bill.CanDelete}}
+<div class="cluster">
+  {{if .Bill.CanCancel}}
+  <form method="post" action="/bills/{{.Bill.ID}}/cancel" hx-confirm="Mark this bill as cancelled or reimbursed? It will stay in the ledger and stop counting toward balances.">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <button class="btn" type="submit">Mark cancelled / reimbursed</button>
+  </form>
+  {{end}}
+  {{if .Bill.CanDelete}}
+  <form method="post" action="/bills/{{.Bill.ID}}/delete" hx-confirm="Delete this bill? This cannot be undone.">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <button class="btn danger" type="submit">Delete bill</button>
+  </form>
+  {{end}}
+</div>
 {{end}}
 {{end}}
 
@@ -702,9 +735,9 @@
         <td class="num">{{.Contributed}}</td>
         <td>
           {{if and $.IsOwner (not .IsSelf)}}
-          <form method="post" action="/members/{{.ID}}/remove">
+          <form method="post" action="/members/{{.ID}}/remove" hx-confirm="Remove {{.Name}} from the household?">
             <input type="hidden" name="_csrf" value="{{$.CSRF}}">
-            <button class="linkish danger-text" type="submit" hx-confirm="Remove {{.Name}} from the household?">Remove</button>
+            <button class="linkish danger-text" type="submit">Remove</button>
           </form>
           {{end}}
         </td>

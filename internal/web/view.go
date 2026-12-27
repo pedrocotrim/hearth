@@ -120,7 +120,6 @@ type Person struct {
 	HasAccount  bool
 	Included    bool
 	Contributed string
-	Exempt      bool
 }
 
 type UtilityOption struct {
@@ -187,22 +186,25 @@ type BillDetail struct {
 	Notes         string
 	SplitLabel    string
 	Recorded      string
+	Cancelled     bool
+	CancelledOn   string
 	CanDelete     bool
+	CanCancel     bool
+	CanRestore    bool
 	ShowWeights   bool
 	Shares        []ShareRow
 }
 
 type ShareRow struct {
-	UserID    string
-	Name      string
-	Amount    string
-	Paid      string
-	Left      string
-	LeftInput string
-	Weight    int
-	Covered   bool
-	Payable   bool
-	CanClear  bool
+	UserID   string
+	Name     string
+	Amount   string
+	Paid     string
+	Left     string
+	Weight   int
+	Covered  bool
+	Payable  bool
+	CanClear bool
 }
 
 type scope struct {

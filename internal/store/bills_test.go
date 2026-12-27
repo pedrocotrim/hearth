@@ -147,12 +147,6 @@ func TestUpdateBillKeepsUnchangedPaidFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AddPayment(ctx, home, id, anaPart, 4000, "", ana); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.AddPayment(ctx, home, id, kid, 6000, "", ana); err != nil {
-		t.Fatal(err)
-	}
 	err = st.UpdateBill(ctx, home, id, NewBill{
 		HouseholdID:         home,
 		UtilityID:           util,
@@ -182,11 +176,11 @@ func TestUpdateBillKeepsUnchangedPaidFlags(t *testing.T) {
 	for _, sh := range bill.Shares {
 		switch sh.ParticipantID {
 		case anaPart:
-			if !sh.Paid || sh.PaidCents != 4000 || sh.AmountCents != 4000 {
+			if !sh.Paid || sh.AmountCents != 4000 {
 				t.Fatalf("ana share %+v", sh)
 			}
 		case kid:
-			if sh.Paid || sh.PaidCents != 0 || sh.AmountCents != 7000 {
+			if sh.Paid || sh.AmountCents != 7000 {
 				t.Fatalf("kid share %+v", sh)
 			}
 		default:

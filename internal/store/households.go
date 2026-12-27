@@ -199,11 +199,16 @@ func (s *Store) RemoveParticipant(ctx context.Context, householdID, participantI
 			return err
 		}
 		for _, bill := range bills {
-			onBill := false
-			for _, sh := range bill.Shares {
-				if sh.ParticipantID == participantID {
-					onBill = true
-					break
+			if bill.Cancelled() {
+				continue
+			}
+			onBill := bill.PaidByParticipantID == participantID
+			if !onBill {
+				for _, sh := range bill.Shares {
+					if sh.ParticipantID == participantID {
+						onBill = true
+						break
+					}
 				}
 			}
 			if onBill && bill.Status() != billing.StatusSettled {
@@ -215,11 +220,15 @@ func (s *Store) RemoveParticipant(ctx context.Context, householdID, participantI
 				return err
 			}
 		}
-		var shares int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM bill_shares WHERE participant_id = ?`, participantID).Scan(&shares); err != nil {
+		var refs int
+		if err := tx.QueryRowContext(ctx, `
+			SELECT
+				(SELECT COUNT(*) FROM bill_shares WHERE participant_id = ?) +
+				(SELECT COUNT(*) FROM bills WHERE paid_by_participant_id = ?)`,
+			participantID, participantID).Scan(&refs); err != nil {
 			return err
 		}
-		if shares == 0 {
+		if refs == 0 {
 			_, err = tx.ExecContext(ctx, `DELETE FROM participants WHERE id = ? AND household_id = ?`, participantID, householdID)
 			return err
 		}

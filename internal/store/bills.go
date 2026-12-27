@@ -14,7 +14,7 @@ SELECT
     b.id, b.household_id, b.utility_id, u.name, u.provider, u.category,
     b.period_start, b.period_end, b.due_date, b.amount_cents,
     b.paid_by_participant_id, COALESCE(payer.name, ''),
-    b.invoice_ref, b.notes, b.split_method, b.created_by, b.created_at
+    b.invoice_ref, b.notes, b.split_method, b.created_by, b.created_at, b.cancelled_at
 FROM bills b
 JOIN utilities u ON u.id = b.utility_id
 LEFT JOIN participants payer ON payer.id = b.paid_by_participant_id`
@@ -207,6 +207,9 @@ func (s *Store) UpdateBill(ctx context.Context, householdID, billID string, in N
 			return ErrNotFound
 		}
 		bill := bills[0]
+		if bill.Cancelled() {
+			return ErrCancelled
+		}
 		var owner string
 		err = tx.QueryRowContext(ctx, `SELECT household_id FROM utilities WHERE id = ?`, in.UtilityID).Scan(&owner)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && owner != householdID) {
@@ -342,8 +345,11 @@ func (s *Store) DeleteBill(ctx context.Context, householdID, billID string) erro
 			return ErrNotFound
 		}
 		bill := bills[0]
+		if bill.Cancelled() {
+			return ErrCancelled
+		}
 		for _, sh := range bill.Shares {
-			if sh.PaidCents > 0 {
+			if sh.Paid || sh.PaidCents > 0 {
 				return ErrHasPayments
 			}
 		}
@@ -356,6 +362,52 @@ func (s *Store) DeleteBill(ctx context.Context, householdID, billID string) erro
 	})
 }
 
+func (s *Store) CancelBill(ctx context.Context, householdID, billID string) error {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		bills, err := s.queryBills(ctx, tx, `WHERE b.household_id = ? AND b.id = ?`, householdID, billID)
+		if err != nil {
+			return err
+		}
+		if len(bills) == 0 {
+			return ErrNotFound
+		}
+		bill := bills[0]
+		if bill.Cancelled() {
+			return nil
+		}
+		hasPaid := bill.PaidByParticipantID != ""
+		if !hasPaid {
+			for _, sh := range bill.Shares {
+				if sh.Paid || sh.PaidCents > 0 {
+					hasPaid = true
+					break
+				}
+			}
+		}
+		if !hasPaid {
+			return ErrInvalid
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE bills SET cancelled_at = ? WHERE id = ? AND household_id = ?`,
+			fmtTS(time.Now().UTC()), billID, householdID)
+		return err
+	})
+}
+
+func (s *Store) RestoreBill(ctx context.Context, householdID, billID string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE bills SET cancelled_at = NULL WHERE id = ? AND household_id = ?`, billID, householdID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) MarkProviderPaid(ctx context.Context, householdID, billID, payerID string) error {
 	return s.withTx(ctx, func(tx *sql.Tx) error {
 		bills, err := s.queryBills(ctx, tx, `WHERE b.household_id = ? AND b.id = ?`, householdID, billID)
@@ -366,6 +418,9 @@ func (s *Store) MarkProviderPaid(ctx context.Context, householdID, billID, payer
 			return ErrNotFound
 		}
 		bill := bills[0]
+		if bill.Cancelled() {
+			return ErrCancelled
+		}
 		if bill.PaidByParticipantID != "" {
 			return ErrInvalid
 		}
@@ -391,49 +446,10 @@ func (s *Store) MarkProviderPaid(ctx context.Context, householdID, billID, payer
 	})
 }
 
-func (s *Store) AddPayment(ctx context.Context, householdID, billID, userID string, amount int64, note, recordedBy string) error {
-	if amount <= 0 {
-		return ErrInvalid
-	}
-	return s.withTx(ctx, func(tx *sql.Tx) error {
-		bills, err := s.queryBills(ctx, tx, `WHERE b.household_id = ? AND b.id = ?`, householdID, billID)
-		if err != nil {
-			return err
-		}
-		if len(bills) == 0 {
-			return ErrNotFound
-		}
-		bill := bills[0]
-		if bill.PaidByParticipantID == "" {
-			return ErrProviderUnpaid
-		}
-		if userID == bill.PaidByParticipantID {
-			return ErrInvalid
-		}
-		var share *Share
-		for i := range bill.Shares {
-			if bill.Shares[i].ParticipantID == userID {
-				share = &bill.Shares[i]
-				break
-			}
-		}
-		if share == nil {
-			return ErrNotFound
-		}
-		if amount > share.AmountCents-share.PaidCents {
-			return ErrPaymentTooLarge
-		}
-		id, err := newID()
-		if err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO share_payments (id, bill_id, participant_id, amount_cents, note, recorded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			id, billID, userID, amount, note, recordedBy, fmtTS(time.Now().UTC()))
-		return err
-	})
-}
-
 func (b Bill) Status() string {
+	if b.Cancelled() {
+		return billing.StatusCancelled
+	}
 	states := make([]billing.ShareState, len(b.Shares))
 	for i, sh := range b.Shares {
 		states[i] = billing.ShareState{UserID: sh.ParticipantID, AmountCents: sh.AmountCents, PaidCents: settledCents(sh)}
@@ -442,6 +458,9 @@ func (b Bill) Status() string {
 }
 
 func (b Bill) Debts() []billing.Debt {
+	if b.Cancelled() {
+		return nil
+	}
 	states := make([]billing.ShareState, len(b.Shares))
 	for i, sh := range b.Shares {
 		states[i] = billing.ShareState{UserID: sh.ParticipantID, AmountCents: sh.AmountCents, PaidCents: settledCents(sh)}
@@ -457,24 +476,36 @@ func settledCents(sh Share) int64 {
 }
 
 func (s *Store) SetSharePaid(ctx context.Context, householdID, billID, participantID string, paid bool) error {
-	var n int
-	err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*)
-		FROM bill_shares s
-		JOIN bills b ON b.id = s.bill_id
-		WHERE s.bill_id = ? AND s.participant_id = ? AND b.household_id = ?`, billID, participantID, householdID).Scan(&n)
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	flag := 0
-	if paid {
-		flag = 1
-	}
-	_, err = s.db.ExecContext(ctx, `UPDATE bill_shares SET paid = ? WHERE bill_id = ? AND participant_id = ?`, flag, billID, participantID)
-	return err
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		var cancelled sql.NullString
+		err := tx.QueryRowContext(ctx, `
+			SELECT b.cancelled_at
+			FROM bill_shares s
+			JOIN bills b ON b.id = s.bill_id
+			WHERE s.bill_id = ? AND s.participant_id = ? AND b.household_id = ?`, billID, participantID, householdID).Scan(&cancelled)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if cancelled.Valid {
+			return ErrCancelled
+		}
+		flag := 0
+		if paid {
+			flag = 1
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE bill_shares SET paid = ? WHERE bill_id = ? AND participant_id = ?`, flag, billID, participantID); err != nil {
+			return err
+		}
+		if !paid {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM share_payments WHERE bill_id = ? AND participant_id = ?`, billID, participantID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Store) queryBills(ctx context.Context, q querier, clause string, args ...any) ([]Bill, error) {
@@ -501,12 +532,12 @@ func readBills(rows *sql.Rows) ([]Bill, error) {
 	for rows.Next() {
 		var b Bill
 		var start, end, due, created string
-		var payer sql.NullString
+		var payer, cancelled sql.NullString
 		if err := rows.Scan(
 			&b.ID, &b.HouseholdID, &b.UtilityID, &b.UtilityName, &b.Provider, &b.Category,
 			&start, &end, &due, &b.AmountCents,
 			&payer, &b.PaidByName,
-			&b.InvoiceRef, &b.Notes, &b.SplitMethod, &b.CreatedBy, &created,
+			&b.InvoiceRef, &b.Notes, &b.SplitMethod, &b.CreatedBy, &created, &cancelled,
 		); err != nil {
 			return nil, err
 		}
@@ -522,6 +553,13 @@ func readBills(rows *sql.Rows) ([]Bill, error) {
 		}
 		if b.CreatedAt, err = parseTS(created); err != nil {
 			return nil, err
+		}
+		if cancelled.Valid {
+			t, err := parseTS(cancelled.String)
+			if err != nil {
+				return nil, err
+			}
+			b.CancelledAt = &t
 		}
 		if payer.Valid {
 			b.PaidByParticipantID = payer.String

@@ -9,15 +9,67 @@
     }
   });
 
-  function showUtilityRequestError(event) {
+  function showRequestError(event) {
     var target = event.detail.target;
-    if (!target || !target.classList.contains("utility-feedback")) return;
-    var response = event.detail.xhr && event.detail.xhr.responseText;
-    target.textContent = response ? response.trim() : "Could not save this utility setting. Try again.";
+    var xhr = event.detail.xhr;
+    var message = "";
+    if (event.type === "htmx:sendError") {
+      message = "Could not reach Hearth. Check your connection and try again.";
+    } else {
+      var contentType = (xhr && xhr.getResponseHeader && xhr.getResponseHeader("Content-Type")) || "";
+      var response = xhr && xhr.responseText ? xhr.responseText.trim() : "";
+      if (response && contentType.toLowerCase().indexOf("text/plain") === 0) {
+        message = response;
+      } else if (xhr && xhr.status === 403) {
+        message = "The form expired or you don't have permission. Refresh the page and try again.";
+      } else if (xhr && xhr.status) {
+        message = "Something went wrong (HTTP " + xhr.status + "). Refresh the page and try again.";
+      }
+    }
+    if (target && target.classList.contains("utility-feedback")) {
+      target.textContent = message || "Could not save this utility setting. Try again.";
+      return;
+    }
+    var main = document.getElementById("main");
+    if (!main) return;
+    var alert = main.querySelector("[data-htmx-error]");
+    if (!alert) {
+      alert = document.createElement("p");
+      alert.className = "alert";
+      alert.setAttribute("role", "alert");
+      alert.setAttribute("data-htmx-error", "");
+      main.prepend(alert);
+    }
+    alert.textContent = message || "Something went wrong. Refresh the page and try again.";
+    if (typeof alert.scrollIntoView === "function") {
+      alert.scrollIntoView({ block: "nearest" });
+    }
   }
 
-  document.addEventListener("htmx:responseError", showUtilityRequestError);
-  document.addEventListener("htmx:sendError", showUtilityRequestError);
+  document.addEventListener("htmx:responseError", showRequestError);
+  document.addEventListener("htmx:sendError", showRequestError);
+
+  document.addEventListener("htmx:confirm", function (event) {
+    var question = event.detail && event.detail.question;
+    if (!question) return;
+    var dialog = document.getElementById("confirm-dialog");
+    if (!dialog || typeof dialog.showModal !== "function") return;
+    event.preventDefault();
+    var msg = dialog.querySelector("[data-confirm-message]");
+    if (msg) msg.textContent = question;
+    var handled = false;
+    function onClose() {
+      dialog.removeEventListener("close", onClose);
+      if (handled) return;
+      handled = true;
+      if (dialog.returnValue === "confirm") {
+        event.detail.issueRequest(true);
+      }
+    }
+    dialog.returnValue = "cancel";
+    dialog.addEventListener("close", onClose);
+    dialog.showModal();
+  });
 
   function formatCents(cents, symbol) {
     var sign = "";

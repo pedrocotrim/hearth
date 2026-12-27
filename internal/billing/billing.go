@@ -6,10 +6,11 @@ import (
 )
 
 const (
-	StatusUnpaid  = "unpaid"
-	StatusOpen    = "open"
-	StatusSettled = "settled"
-	maxCents      = 10_000_000 * 100
+	StatusUnpaid    = "unpaid"
+	StatusOpen      = "open"
+	StatusSettled   = "settled"
+	StatusCancelled = "cancelled"
+	maxCents        = 10_000_000 * 100
 )
 
 var (

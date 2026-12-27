@@ -80,7 +80,8 @@ CREATE TABLE IF NOT EXISTS bills (
     notes TEXT NOT NULL DEFAULT '',
     split_method TEXT NOT NULL CHECK (split_method IN ('equal', 'weights', 'amounts')),
     created_by TEXT NOT NULL REFERENCES users(id),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    cancelled_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS bill_shares (

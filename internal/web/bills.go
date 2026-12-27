@@ -95,6 +95,10 @@ func (s *Server) editBill(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if bill.Cancelled() {
+		s.renderBill(w, r, sc, billID, "Restore this bill before editing it.", http.StatusUnprocessableEntity)
+		return
+	}
 	s.renderBillForm(w, r, sc, formFromBill(bill, false), nil, "", http.StatusOK)
 }
 
@@ -146,11 +150,16 @@ func (s *Server) postUpdateBill(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if _, err := s.store.Bill(r.Context(), sc.Household.ID, billID); errors.Is(err, store.ErrNotFound) {
+	bill, err := s.store.Bill(r.Context(), sc.Household.ID, billID)
+	if errors.Is(err, store.ErrNotFound) {
 		http.NotFound(w, r)
 		return
 	} else if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if bill.Cancelled() {
+		s.renderBill(w, r, sc, billID, "Restore this bill before editing it.", http.StatusUnprocessableEntity)
 		return
 	}
 	s.saveBill(w, r, sc, billID)
@@ -265,6 +274,10 @@ func (s *Server) saveBill(w http.ResponseWriter, r *http.Request, sc scope, bill
 	} else {
 		err = s.store.UpdateBill(r.Context(), sc.Household.ID, billID, in)
 	}
+	if errors.Is(err, store.ErrCancelled) {
+		s.renderBill(w, r, sc, billID, "Restore this bill before editing it.", http.StatusUnprocessableEntity)
+		return
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -304,6 +317,8 @@ func (s *Server) postSharePaid(w http.ResponseWriter, r *http.Request) {
 			notice = "paid"
 		}
 		s.redirect(w, r, "/bills/"+billID+"?notice="+notice)
+	case errors.Is(err, store.ErrCancelled):
+		s.renderBill(w, r, sc, billID, "Restore this bill before changing payments.", http.StatusUnprocessableEntity)
 	case errors.Is(err, store.ErrNotFound):
 		http.NotFound(w, r)
 	default:
@@ -326,10 +341,82 @@ func (s *Server) postProviderPaid(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		s.redirect(w, r, "/bills/"+billID+"?notice=provider")
+	case errors.Is(err, store.ErrCancelled):
+		s.renderBill(w, r, sc, billID, "Restore this bill before changing payments.", http.StatusUnprocessableEntity)
 	case errors.Is(err, store.ErrNotFound):
 		http.NotFound(w, r)
 	case errors.Is(err, store.ErrInvalid):
 		s.renderBill(w, r, sc, billID, "Choose someone in this household.", http.StatusUnprocessableEntity)
+	default:
+		s.fail(w, r, err)
+	}
+}
+
+func (s *Server) postCancelBill(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.mustScope(w, r)
+	if !ok {
+		return
+	}
+	billID := r.PathValue("billID")
+	if !token.ValidID(billID) {
+		http.NotFound(w, r)
+		return
+	}
+	bill, err := s.store.Bill(r.Context(), sc.Household.ID, billID)
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if bill.CreatedBy != sc.User.ID && !sc.owner() {
+		s.renderBill(w, r, sc, billID, "Only the person who recorded this bill, or an owner, can cancel it.", http.StatusUnprocessableEntity)
+		return
+	}
+	err = s.store.CancelBill(r.Context(), sc.Household.ID, billID)
+	switch {
+	case err == nil:
+		s.redirect(w, r, "/bills/"+billID+"?notice=cancelled")
+	case errors.Is(err, store.ErrInvalid):
+		s.renderBill(w, r, sc, billID, "Only paid bills can be marked as cancelled or reimbursed.", http.StatusUnprocessableEntity)
+	case errors.Is(err, store.ErrNotFound):
+		http.NotFound(w, r)
+	default:
+		s.fail(w, r, err)
+	}
+}
+
+func (s *Server) postRestoreBill(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.mustScope(w, r)
+	if !ok {
+		return
+	}
+	billID := r.PathValue("billID")
+	if !token.ValidID(billID) {
+		http.NotFound(w, r)
+		return
+	}
+	bill, err := s.store.Bill(r.Context(), sc.Household.ID, billID)
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if bill.CreatedBy != sc.User.ID && !sc.owner() {
+		s.renderBill(w, r, sc, billID, "Only the person who recorded this bill, or an owner, can restore it.", http.StatusUnprocessableEntity)
+		return
+	}
+	err = s.store.RestoreBill(r.Context(), sc.Household.ID, billID)
+	switch {
+	case err == nil:
+		s.redirect(w, r, "/bills/"+billID+"?notice=restored")
+	case errors.Is(err, store.ErrNotFound):
+		http.NotFound(w, r)
 	default:
 		s.fail(w, r, err)
 	}
@@ -362,6 +449,8 @@ func (s *Server) postDeleteBill(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		s.redirect(w, r, "/bills?notice=deleted")
+	case errors.Is(err, store.ErrCancelled):
+		s.renderBill(w, r, sc, billID, "Cancelled bills stay in the ledger.", http.StatusUnprocessableEntity)
 	case errors.Is(err, store.ErrHasPayments):
 		s.renderBill(w, r, sc, billID, "Payments are already recorded, so this bill stays in the ledger.", http.StatusUnprocessableEntity)
 	case errors.Is(err, store.ErrNotFound):
@@ -435,19 +524,22 @@ func (s *Server) renderBill(w http.ResponseWriter, r *http.Request, sc scope, bi
 		s.fail(w, r, err)
 		return
 	}
-	noPayments := true
+	hasPaidShares := false
 	for _, sh := range bill.Shares {
-		if sh.PaidCents > 0 {
-			noPayments = false
+		if sh.Paid || sh.PaidCents > 0 {
+			hasPaidShares = true
 			break
 		}
 	}
-	canDelete := noPayments && (bill.CreatedBy == sc.User.ID || sc.owner())
+	isManager := bill.CreatedBy == sc.User.ID || sc.owner()
+	canDelete := !bill.Cancelled() && !hasPaidShares && isManager
+	canCancel := !bill.Cancelled() && (bill.PaidByParticipantID != "" || hasPaidShares) && isManager
+	canRestore := bill.Cancelled() && isManager
 	v := s.shell(r, sc, bill.UtilityName, "bills")
 	v.Content = "bill-show"
 	v.Error = errMsg
 	v.People = toPeople(members, sc.User.ID)
-	v.Bill = presentBill(bill, sc.SelfID, sc.Household.Currency, canDelete)
+	v.Bill = presentBill(bill, sc.SelfID, sc.Household.Currency, canDelete, canCancel, canRestore)
 	s.render(w, status, "app", v)
 }
 
@@ -674,7 +766,7 @@ func userSplitError(err error, currency string) string {
 
 func normalizeFilter(status string) string {
 	switch status {
-	case "unpaid", "open", "settled":
+	case "unpaid", "open", "settled", "cancelled":
 		return status
 	default:
 		return "all"

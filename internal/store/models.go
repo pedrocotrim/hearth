@@ -77,7 +77,12 @@ type Bill struct {
 	SplitMethod         string
 	CreatedBy           string
 	CreatedAt           time.Time
+	CancelledAt         *time.Time
 	Shares              []Share
+}
+
+func (b Bill) Cancelled() bool {
+	return b.CancelledAt != nil
 }
 
 type Share struct {
