@@ -272,6 +272,7 @@ func (s *Server) shell(r *http.Request, sc scope, title, active string) Shell {
 		AssetVersion: s.assetVersion,
 		UserName:     sc.User.Name,
 		UserEmail:    sc.User.Email,
+		UserInitials: initials(sc.User.Name),
 	}
 	if sc.Household.ID != "" {
 		sh.HasHousehold = true
@@ -279,6 +280,9 @@ func (s *Server) shell(r *http.Request, sc scope, title, active string) Shell {
 		sh.HouseholdID = sc.Household.ID
 		sh.Currency = sc.Household.Currency
 		sh.IsOwner = sc.owner()
+		if openCount, err := s.store.OpenBillCount(r.Context(), sc.Household.ID); err == nil {
+			sh.OpenBillCount = openCount
+		}
 		for _, h := range sc.Households {
 			sh.Households = append(sh.Households, HouseholdOption{
 				ID:       h.ID,

@@ -363,6 +363,25 @@ func (s *Store) Bills(ctx context.Context, householdID string) ([]Bill, error) {
 	return s.queryBills(ctx, s.db, `WHERE b.household_id = ? ORDER BY b.due_date DESC, b.created_at DESC`, householdID)
 }
 
+func (s *Store) OpenBillCount(ctx context.Context, householdID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM bills b
+		WHERE b.household_id = ?
+		  AND b.cancelled_at IS NULL
+		  AND (
+			b.paid_by_participant_id IS NULL
+			OR EXISTS (
+				SELECT 1 FROM bill_shares s
+				WHERE s.bill_id = b.id
+				  AND s.paid = 0
+				  AND s.participant_id != b.paid_by_participant_id
+			)
+		  )`, householdID).Scan(&n)
+	return n, err
+}
+
 func (s *Store) Bill(ctx context.Context, householdID, billID string) (Bill, error) {
 	bills, err := s.queryBills(ctx, s.db, `WHERE b.household_id = ? AND b.id = ?`, householdID, billID)
 	if err != nil {

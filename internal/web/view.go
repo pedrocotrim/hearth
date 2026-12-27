@@ -17,6 +17,8 @@ type Shell struct {
 	AssetVersion  string
 	UserName      string
 	UserEmail     string
+	UserInitials  string
+	OpenBillCount int
 	IsOwner       bool
 	HasHousehold  bool
 	HouseholdName string

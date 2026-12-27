@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"hearth/internal/billing"
 	"hearth/internal/money"
@@ -627,4 +628,25 @@ func max64(a, b int64) int64 {
 		return a
 	}
 	return b
+}
+
+func initials(name string) string {
+	parts := strings.Fields(name)
+	if len(parts) == 0 {
+		return "?"
+	}
+	var out []rune
+	for _, p := range parts {
+		for _, r := range p {
+			out = append(out, unicode.ToUpper(r))
+			break
+		}
+		if len(out) == 2 {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return "?"
+	}
+	return string(out)
 }

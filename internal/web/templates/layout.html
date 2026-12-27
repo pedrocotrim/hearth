@@ -1,10 +1,11 @@
 {{define "head"}}
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"responseHandling":[{"code":"204","swap":false},{"code":"422","swap":true},{"code":"429","swap":true},{"code":"[23]..","swap":true},{"code":"[45]..","swap":false,"error":true}]}'>
 <title>{{.Title}} · Hearth</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<script src="/static/theme.js?v={{.AssetVersion}}"></script>
 <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
 <script src="/static/htmx.min.js?v={{.AssetVersion}}" defer></script>
 <script src="/static/chart.umd.js?v={{.AssetVersion}}" defer></script>
@@ -13,7 +14,7 @@
 
 {{define "mark"}}
 <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
-  <rect width="32" height="32" rx="8" fill="#c4622d"/>
+  <rect width="32" height="32" rx="8" fill="#c25423"/>
   <path fill="#fff7ee" d="M16.2 6.5c.2 3.2 1.6 4.8 3.2 6.2 1.8 1.6 3.6 3.2 3.6 6.3 0 3.7-3 6.5-6.8 6.5s-6.8-2.8-6.8-6.5c0-2.2.8-3.8 2.1-5.2.7 1.5 1.6 2.2 2.7 2.2.2-2.4-.2-4.6-.1-6.5.7 1.2 1.4 2.1 2.1 3z"/>
 </svg>
 {{end}}
@@ -22,6 +23,26 @@
 <span class="brand">
   {{template "mark" .}}
   <span><strong>Hearth</strong><small>Household ledger</small></span>
+</span>
+{{end}}
+
+{{define "cat-icon"}}
+<span class="cat-badge" aria-hidden="true">
+  {{if eq . "electric"}}
+  <svg class="icon sm" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+  {{else if eq . "water"}}
+  <svg class="icon sm" viewBox="0 0 24 24"><path d="M12 2.7s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/></svg>
+  {{else if eq . "gas"}}
+  <svg class="icon sm" viewBox="0 0 24 24"><path d="M12 2c.5 3.5 3 5 4.5 7.5A6 6 0 1 1 6 14c0-2.4 1.2-4.4 2.7-5.7.5 1.6 1.5 2.4 2.8 2.4-.2-3 .5-6 .5-8.7z"/></svg>
+  {{else if eq . "internet"}}
+  <svg class="icon sm" viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14 0M8.5 16a6 6 0 0 1 7 0M12 20h.01M2 8.8a16 16 0 0 1 20 0"/></svg>
+  {{else if eq . "trash"}}
+  <svg class="icon sm" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>
+  {{else if eq . "rent"}}
+  <svg class="icon sm" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+  {{else}}
+  <svg class="icon sm" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+  {{end}}
 </span>
 {{end}}
 
@@ -34,6 +55,7 @@
 <html lang="en">
 <head>{{template "head" .}}</head>
 <body>
+  <div id="htmx-progress" class="htmx-progress" aria-hidden="true"></div>
   <div id="csrf" data-token="{{.CSRF}}" hidden></div>
   <div class="auth-body" hx-boost="true">
     <main class="auth-card" id="main">
@@ -51,48 +73,105 @@
 <html lang="en">
 <head>{{template "head" .}}</head>
 <body>
+  <div id="htmx-progress" class="htmx-progress" aria-hidden="true"></div>
   <a class="skip" href="#main">Skip to content</a>
   <div id="csrf" data-token="{{.CSRF}}" hidden></div>
   <div class="shell" hx-boost="true">
+    <header class="mobile-top">
+      <a class="brand" href="/">{{template "mark" .}}<span><strong>Hearth</strong><small>Household ledger</small></span></a>
+      <div class="mobile-top-actions">
+        {{if .HasHousehold}}<a href="/account" class="avatar sm" aria-label="Account">{{.UserInitials}}</a>{{end}}
+      </div>
+    </header>
     <aside class="sidebar">
       <a class="brand" href="/">{{template "mark" .}}<span><strong>Hearth</strong><small>Household ledger</small></span></a>
       {{if .HasHousehold}}
-        {{if gt (len .Households) 1}}
-        <form class="switcher" method="post" action="/households/switch">
-          <input type="hidden" name="_csrf" value="{{.CSRF}}">
-          <label class="sr-only" for="household">Household</label>
-          <select id="household" name="household_id">
-            {{range .Households}}
-            <option value="{{.ID}}" {{if .Selected}}selected{{end}}>{{.Name}}</option>
-            {{end}}
-          </select>
-          <button class="btn tiny" type="submit">Switch</button>
-        </form>
-        {{else}}
-        <p class="household-name">{{.HouseholdName}}</p>
-        {{end}}
+        <div class="household-block">
+          {{if gt (len .Households) 1}}
+          <form class="switcher" method="post" action="/households/switch">
+            <input type="hidden" name="_csrf" value="{{.CSRF}}">
+            <label class="sr-only" for="household">Household</label>
+            <select id="household" name="household_id" data-autosubmit>
+              {{range .Households}}
+              <option value="{{.ID}}" {{if .Selected}}selected{{end}}>{{.Name}}</option>
+              {{end}}
+            </select>
+            <button class="btn switcher-fallback" type="submit">Switch</button>
+          </form>
+          {{else}}
+          <p class="household-name">{{.HouseholdName}}</p>
+          {{end}}
+        </div>
         <nav aria-label="Primary">
-          <a href="/" class="{{if eq .Active "ledger"}}active{{end}}">Ledger</a>
-          <a href="/bills" class="{{if eq .Active "bills"}}active{{end}}">Bills</a>
-          <a href="/utilities" class="{{if eq .Active "utilities"}}active{{end}}">Utilities</a>
-          <a href="/members" class="{{if eq .Active "members"}}active{{end}}">Members</a>
+          <a href="/" class="{{if eq .Active "ledger"}}active{{end}}">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-12h8V3h-8z"/></svg>
+            <span>Ledger</span>
+          </a>
+          <a href="/bills" class="{{if eq .Active "bills"}}active{{end}}">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h4"/></svg>
+            <span>Bills</span>
+            {{if gt .OpenBillCount 0}}<span class="nav-badge">{{.OpenBillCount}}</span>{{end}}
+          </a>
+          <a href="/utilities" class="{{if eq .Active "utilities"}}active{{end}}">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+            <span>Utilities</span>
+          </a>
+          <a href="/members" class="{{if eq .Active "members"}}active{{end}}">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>Members</span>
+          </a>
         </nav>
       {{end}}
       <div class="side-foot">
-        <p class="who"><strong>{{.UserName}}</strong><span>{{.UserEmail}}</span></p>
-        <a class="linkish" href="/account">Account</a>
-        <form method="post" action="/logout">
-          <input type="hidden" name="_csrf" value="{{.CSRF}}">
-          <button class="linkish" type="submit">Log out</button>
-        </form>
+        <div class="side-user">
+          <span class="avatar" aria-hidden="true">{{.UserInitials}}</span>
+          <p class="who"><strong>{{.UserName}}</strong><span>{{.UserEmail}}</span></p>
+        </div>
+        <div class="side-actions">
+          <a class="side-link {{if eq .Active "account"}}active{{end}}" href="/account">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>
+            <span>Account</span>
+          </a>
+          <form method="post" action="/logout">
+            <input type="hidden" name="_csrf" value="{{.CSRF}}">
+            <button class="side-link" type="submit">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+              <span>Log out</span>
+            </button>
+          </form>
+        </div>
       </div>
     </aside>
     <div class="workspace">
       <main id="main">
-        {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+        {{if .Notice}}
+        <div class="toast-wrap" data-toast-wrap>
+          <p class="notice" role="status"><span>{{.Notice}}</span><button class="toast-close" type="button" data-dismiss-toast aria-label="Dismiss">×</button></p>
+        </div>
+        {{end}}
         {{.Body}}
       </main>
     </div>
+    {{if .HasHousehold}}
+    <nav class="mobile-tabs" aria-label="Mobile navigation">
+      <a href="/" class="{{if eq .Active "ledger"}}active{{end}}">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-12h8V3h-8z"/></svg>
+        <span>Ledger</span>
+      </a>
+      <a href="/bills" class="{{if eq .Active "bills"}}active{{end}}">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h4"/></svg>
+        <span>Bills</span>
+      </a>
+      <a href="/utilities" class="{{if eq .Active "utilities"}}active{{end}}">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+        <span>Utilities</span>
+      </a>
+      <a href="/members" class="{{if eq .Active "members"}}active{{end}}">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span>Members</span>
+      </a>
+    </nav>
+    {{end}}
   </div>
   <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
     <form method="dialog" class="stack">
