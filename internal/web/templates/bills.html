@@ -1,0 +1,264 @@
+{{define "bills"}}
+<header class="page-head">
+  <div>
+    <h1>Bills</h1>
+    <p class="lede">Each bill keeps the split it was given, even if the household changes later.</p>
+  </div>
+  <div class="cluster">
+    <a class="btn" href="/bills/export.csv" hx-boost="false">Export CSV</a>
+    <a class="btn primary" href="/bills/new">Record a bill</a>
+  </div>
+</header>
+{{template "alert" .}}
+<div class="filters" role="tablist">
+  <a class="{{if eq .Filter "all"}}on{{end}}" href="/bills">All</a>
+  <a class="{{if eq .Filter "unpaid"}}on{{end}}" href="/bills?status=unpaid">Not paid</a>
+  <a class="{{if eq .Filter "open"}}on{{end}}" href="/bills?status=open">Settling</a>
+  <a class="{{if eq .Filter "settled"}}on{{end}}" href="/bills?status=settled">Settled</a>
+  <a class="{{if eq .Filter "cancelled"}}on{{end}}" href="/bills?status=cancelled">Cancelled</a>
+</div>
+{{if .BillRows}}
+{{template "bill-table" .BillRows}}
+{{else}}
+<p class="empty">No bills in this view.</p>
+{{end}}
+{{end}}
+
+{{define "split-fields"}}
+<div id="split-fields" class="stack">
+  <input type="hidden" name="includes_sent" value="1">
+  <input type="hidden" name="applied_utility" value="{{.Form.AppliedUtility}}">
+  <fieldset class="stack">
+    <legend>Who shares this bill</legend>
+    <p class="fine">Everyone is included unless you uncheck them. A utility can start some people unchecked.</p>
+    <div class="people-grid">
+      {{range .People}}
+      <label class="check">
+        <input type="checkbox" name="include_{{.ID}}" value="1" {{if .Included}}checked{{end}}
+          hx-get="/bills/split-fields" hx-trigger="change" hx-target="#split-fields" hx-swap="outerHTML" hx-include="#bill-form" hx-push-url="false">
+        {{.Name}}{{if .Inactive}} <span class="muted">removed</span>{{else if not .HasAccount}} <span class="muted">no account</span>{{end}}
+      </label>
+      {{end}}
+    </div>
+  </fieldset>
+  {{if not .Form.Editing}}
+  <div class="people-grid">
+    {{range .People}}{{if .Included}}
+    <label class="check">
+      <input type="checkbox" name="paid_{{.ID}}" value="1" {{if index $.Form.Paid .ID}}checked{{end}}
+        hx-get="/bills/split-fields" hx-trigger="change" hx-target="#split-fields" hx-swap="outerHTML" hx-include="#bill-form" hx-push-url="false">
+      {{.Name}} has paid
+    </label>
+    {{end}}{{end}}
+  </div>
+  {{end}}
+  {{if eq .Form.SplitMethod "weights"}}
+  <div class="people-grid">
+    {{range .People}}{{if .Included}}
+    {{$w := index $.Form.Weights .ID}}
+    <label>{{.Name}}
+      <input type="number" min="0" max="100" step="1" name="weight_{{.ID}}" value="{{if $w}}{{$w}}{{else}}1{{end}}" inputmode="numeric"
+        hx-get="/bills/split-fields" hx-trigger="change, keyup delay:300ms" hx-target="#split-fields" hx-swap="outerHTML" hx-include="#bill-form" hx-push-url="false">
+    </label>
+    {{end}}{{end}}
+  </div>
+  {{else if eq .Form.SplitMethod "amounts"}}
+  <div class="people-grid">
+    {{range .People}}{{if .Included}}
+    <label>{{.Name}}
+      <input name="amount_{{.ID}}" inputmode="decimal" value="{{index $.Form.Amounts .ID}}" placeholder="0.00"
+        hx-get="/bills/split-fields" hx-trigger="change, keyup delay:300ms" hx-target="#split-fields" hx-swap="outerHTML" hx-include="#bill-form" hx-push-url="false">
+    </label>
+    {{end}}{{end}}
+  </div>
+  {{end}}
+  {{if .Form.PreviewError}}
+  <p class="field-error">{{.Form.PreviewError}}</p>
+  {{else if .Form.Preview}}
+  <ul class="preview">
+    {{range .Form.Preview}}
+    <li><span>{{.Name}}</span><strong>{{.Amount}}</strong></li>
+    {{end}}
+  </ul>
+  {{end}}
+  {{with index .Fields "split"}}<p class="field-error">{{.}}</p>{{end}}
+  {{if ne .Form.SplitMethod "amounts"}}
+  <p class="fine">Shares are rounded to the cent. Leftover cents go to members in a stable order so the total matches the bill.</p>
+  {{end}}
+</div>
+{{end}}
+
+{{define "bill-new"}}
+<header class="page-head">
+  <div>
+    {{if .Form.Editing}}
+    <div class="bill-title"><a class="back-link" href="/bills" aria-label="Back to all bills" title="Back to all bills"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg></a><h1>Edit bill</h1></div>
+    <p class="lede">Saving keeps a paid mark when that person's share stays the same.</p>
+    {{else}}
+    <div class="bill-title"><a class="back-link" href="/bills" aria-label="Back to all bills" title="Back to all bills"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg></a><h1>Record a bill</h1></div>
+    <p class="lede">Everyone starts included. Uncheck someone to leave them off this bill. The split is saved with the bill.</p>
+    {{end}}
+  </div>
+</header>
+{{template "alert" .}}
+<form id="bill-form" class="stack panel" method="post" action="{{if .Form.Editing}}/bills/{{.Form.BillID}}{{else}}/bills{{end}}">
+  <input type="hidden" name="_csrf" value="{{.CSRF}}">
+  {{if .Form.Editing}}<input type="hidden" name="editing" value="1"><input type="hidden" name="bill_id" value="{{.Form.BillID}}">{{end}}
+  <label>Utility
+    <select name="utility_id" required
+      hx-get="/bills/split-fields" hx-trigger="change" hx-target="#split-fields" hx-swap="outerHTML" hx-include="#bill-form" hx-push-url="false">
+      <option value="">Choose</option>
+      {{range .Utilities}}
+      <option value="{{.ID}}" {{if eq $.Form.UtilityID .ID}}selected{{end}}>{{.Label}}</option>
+      {{end}}
+    </select>
+  </label>
+  {{with index .Fields "utility_id"}}<p class="field-error">{{.}}</p>{{end}}
+  <div class="dates">
+    <label>Period start<input type="date" name="period_start" required value="{{.Form.PeriodStart}}"></label>
+    <label>Period end<input type="date" name="period_end" required value="{{.Form.PeriodEnd}}"></label>
+    <label>Due<input type="date" name="due_date" required value="{{.Form.DueDate}}"></label>
+  </div>
+  {{with index .Fields "period_start"}}<p class="field-error">{{.}}</p>{{end}}
+  {{with index .Fields "period_end"}}<p class="field-error">{{.}}</p>{{end}}
+  {{with index .Fields "due_date"}}<p class="field-error">{{.}}</p>{{end}}
+  <label>Amount ({{.Currency}})
+    <input name="amount" inputmode="decimal" required placeholder="0.00" value="{{.Form.Amount}}"
+      hx-get="/bills/split-fields" hx-trigger="keyup changed delay:300ms, change" hx-target="#split-fields" hx-swap="outerHTML" hx-include="#bill-form" hx-push-url="false">
+  </label>
+  {{with index .Fields "amount"}}<p class="field-error">{{.}}</p>{{end}}
+  <label>Who paid the provider?
+    <select name="paid_by">
+      <option value="" {{if eq .Form.PaidBy ""}}selected{{end}}>Not paid yet</option>
+      {{range .People}}
+      <option value="{{.ID}}" {{if eq $.Form.PaidBy .ID}}selected{{end}}>{{.Name}}{{if .Inactive}} (removed){{end}}</option>
+      {{end}}
+    </select>
+  </label>
+  <p class="fine">The person who paid the provider does not have to be included in the split. Until someone pays the company, nobody owes anyone else. After that, the others owe the person who paid.</p>
+  {{with index .Fields "paid_by"}}<p class="field-error">{{.}}</p>{{end}}
+  <label>How to split
+    <select name="split_method" hx-get="/bills/split-fields" hx-trigger="change" hx-target="#split-fields" hx-swap="outerHTML" hx-include="#bill-form" hx-push-url="false">
+      <option value="equal" {{if eq .Form.SplitMethod "equal"}}selected{{end}}>Split equally</option>
+      <option value="weights" {{if eq .Form.SplitMethod "weights"}}selected{{end}}>Split by weight</option>
+      <option value="amounts" {{if eq .Form.SplitMethod "amounts"}}selected{{end}}>Custom amounts</option>
+    </select>
+  </label>
+  {{template "split-fields" .}}
+  <label>Invoice reference<input name="invoice_ref" maxlength="80" value="{{.Form.InvoiceRef}}"></label>
+  {{with index .Fields "invoice_ref"}}<p class="field-error">{{.}}</p>{{end}}
+  <label>Note<textarea name="notes" maxlength="500">{{.Form.Notes}}</textarea></label>
+  {{with index .Fields "notes"}}<p class="field-error">{{.}}</p>{{end}}
+  <div class="cluster">
+    <button class="btn primary" type="submit">{{if .Form.Editing}}Save changes{{else}}Record bill{{end}}</button>
+    <a class="btn" href="{{if .Form.Editing}}/bills/{{.Form.BillID}}{{else}}/bills{{end}}">Cancel</a>
+  </div>
+</form>
+{{end}}
+
+{{define "bill-show"}}
+<header class="page-head">
+  <div>
+    <p class="eyebrow">{{.Bill.Category}}{{if .Bill.Provider}} · {{.Bill.Provider}}{{end}}</p>
+    <div class="bill-title"><a class="back-link" href="/bills" aria-label="Back to all bills" title="Back to all bills"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg></a><h1>{{.Bill.Utility}}</h1></div>
+    <p class="lede">{{.Bill.Period}} · due {{.Bill.Due}}</p>
+  </div>
+  <div class="cluster">
+    <a class="btn" href="/bills/new?from={{.Bill.ID}}">Copy</a>
+    {{if and .IsOwner (not .Bill.Cancelled)}}<a class="btn" href="/bills/{{.Bill.ID}}/edit">Edit</a>{{end}}
+    <span class="status {{.Bill.Status}}">{{.Bill.StatusLabel}}</span>
+    <strong class="num total">{{.Bill.Amount}}</strong>
+  </div>
+</header>
+{{template "alert" .}}
+{{if .Bill.Cancelled}}
+<p class="notice" role="status">Cancelled / reimbursed on {{.Bill.CancelledOn}}. Excluded from balances and spending.</p>
+{{end}}
+<section class="panel stack">
+  <p><span class="muted">Paid the provider</span> {{.Bill.Payer}}</p>
+  <p><span class="muted">Split</span> {{.Bill.SplitLabel}}</p>
+  {{if .Bill.InvoiceRef}}<p><span class="muted">Reference</span> {{.Bill.InvoiceRef}}</p>{{end}}
+  {{if .Bill.Notes}}<p class="notes">{{.Bill.Notes}}</p>{{end}}
+  <p class="fine">Recorded {{.Bill.Recorded}}</p>
+  {{if .Bill.AwaitingPayer}}
+  <form method="post" action="/bills/{{.Bill.ID}}/pay-provider" class="stack">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>Who paid the provider?
+      <select name="payer_id">
+        {{range .People}}
+        <option value="{{.ID}}">{{.Name}}</option>
+        {{end}}
+      </select>
+    </label>
+    <button class="btn primary" type="submit">Record provider payment</button>
+  </form>
+  {{end}}
+</section>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Person</th>
+        {{if .Bill.ShowWeights}}<th>Weight</th>{{end}}
+        <th>Share</th>
+        <th>Paid</th>
+        <th>Status</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Bill.Shares}}
+      <tr>
+        <td>{{.Name}}</td>
+        {{if $.Bill.ShowWeights}}<td>{{.Weight}}</td>{{end}}
+        <td class="num">{{.Amount}}</td>
+        <td class="num">{{.Paid}}</td>
+        <td class="num">{{.Left}}</td>
+        <td>
+          {{if .Payable}}
+          <form method="post" action="/bills/{{$.Bill.ID}}/paid">
+            <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="participant_id" value="{{.UserID}}">
+            <input type="hidden" name="paid" value="1">
+            <button class="btn tiny" type="submit">Mark paid</button>
+          </form>
+          {{else if .CanClear}}
+          <form method="post" action="/bills/{{$.Bill.ID}}/paid">
+            <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="participant_id" value="{{.UserID}}">
+            <input type="hidden" name="paid" value="0">
+            <button class="btn tiny" type="submit">Mark unpaid</button>
+          </form>
+          {{end}}
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{if .Bill.Cancelled}}
+  {{if .Bill.CanRestore}}
+  <div class="cluster">
+    <form method="post" action="/bills/{{.Bill.ID}}/restore" hx-confirm="Restore this bill to active balances?">
+      <input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <button class="btn" type="submit">Restore bill</button>
+    </form>
+  </div>
+  {{end}}
+{{else if or .Bill.CanCancel .Bill.CanDelete}}
+<div class="cluster">
+  {{if .Bill.CanCancel}}
+  <form method="post" action="/bills/{{.Bill.ID}}/cancel" hx-confirm="Mark this bill as cancelled or reimbursed? It will stay in the ledger and stop counting toward balances.">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <button class="btn" type="submit">Mark cancelled / reimbursed</button>
+  </form>
+  {{end}}
+  {{if .Bill.CanDelete}}
+  <form method="post" action="/bills/{{.Bill.ID}}/delete" hx-confirm="Delete this bill? This cannot be undone.">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <button class="btn danger" type="submit">Delete bill</button>
+  </form>
+  {{end}}
+</div>
+{{end}}
+{{end}}

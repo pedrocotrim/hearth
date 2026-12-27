@@ -51,7 +51,7 @@ func (s *Server) callbackURI(r *http.Request) string {
 	return s.absolute(r, "/oauth/callback")
 }
 
-func (s *Server) prepareOAuthForm(w http.ResponseWriter, r *http.Request, v *View) {
+func (s *Server) prepareOAuthForm(w http.ResponseWriter, r *http.Request, v *AuthView) {
 	state, err := token.New()
 	if err != nil {
 		return
@@ -95,10 +95,9 @@ func (s *Server) getAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := s.authBase(r, "Log in")
-	v.Content = "login"
 	s.attachInvite(r, &v)
 	s.prepareOAuthForm(w, r, &v)
-	s.render(w, http.StatusOK, "auth", v)
+	s.render(w, http.StatusOK, "auth", "login", v.Shell, v)
 }
 
 func (s *Server) postAuthorize(w http.ResponseWriter, r *http.Request) {
@@ -107,13 +106,12 @@ func (s *Server) postAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := s.authBase(r, "Log in")
-	v.Content = "login"
 	s.attachInvite(r, &v)
 	v.Email = r.FormValue("email")
 	if !s.oauthStateOK(r) {
 		v.Error = "The form expired. Refresh the page and try again."
 		s.prepareOAuthForm(w, r, &v)
-		s.render(w, http.StatusForbidden, "auth", v)
+		s.render(w, http.StatusForbidden, "auth", "login", v.Shell, v)
 		return
 	}
 	email, emailOK := cleanEmail(r.FormValue("email"))
@@ -127,13 +125,13 @@ func (s *Server) postAuthorize(w http.ResponseWriter, r *http.Request) {
 		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash(), []byte(password))
 		v.Error = "Email or password is incorrect."
 		s.prepareOAuthForm(w, r, &v)
-		s.render(w, http.StatusUnprocessableEntity, "auth", v)
+		s.render(w, http.StatusUnprocessableEntity, "auth", "login", v.Shell, v)
 		return
 	}
 	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) != nil {
 		v.Error = "Email or password is incorrect."
 		s.prepareOAuthForm(w, r, &v)
-		s.render(w, http.StatusUnprocessableEntity, "auth", v)
+		s.render(w, http.StatusUnprocessableEntity, "auth", "login", v.Shell, v)
 		return
 	}
 	s.beginGrant(w, r, user, v.Token)

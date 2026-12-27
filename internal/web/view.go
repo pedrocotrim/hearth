@@ -6,17 +6,15 @@ import (
 	"hearth/internal/store"
 )
 
-type View struct {
-	Title   string
-	Content string
-	Body    template.HTML
-	Active  string
-	CSRF    string
-	Notice  string
-	Error   string
-	Year         int
-	AssetVersion string
-
+type Shell struct {
+	Title         string
+	Body          template.HTML
+	Active        string
+	CSRF          string
+	Notice        string
+	Error         string
+	Year          int
+	AssetVersion  string
 	UserName      string
 	UserEmail     string
 	IsOwner       bool
@@ -25,11 +23,36 @@ type View struct {
 	HouseholdID   string
 	Currency      string
 	Households    []HouseholdOption
+}
+
+type AuthView struct {
+	Shell
+	InviteHousehold string
+	InviteEmail     string
+	Token           string
+	ClientID        string
+	RedirectURI     string
+	OAuthState      string
+	LoggedIn        bool
+	EmailMismatch   bool
+	AlreadyMember   bool
+	Name            string
+	Email           string
+}
+
+type AccountView struct {
+	Shell
+}
+
+type OnboardingView struct {
+	Shell
 	DraftName     string
 	DraftCurrency string
 	Currencies    []string
-	Categories    []Choice
+}
 
+type DashboardView struct {
+	Shell
 	YouOwe         string
 	OwedToYou      string
 	AttentionCount int
@@ -42,35 +65,62 @@ type View struct {
 	Chart          string
 	ChartJSON      string
 	Latest         []BillRow
+}
 
+type BillsView struct {
+	Shell
 	Filter   string
 	BillRows []BillRow
+}
 
+type SplitFieldsView struct {
+	People   []Person
+	Form     BillForm
+	Currency string
+	Fields   map[string]string
+}
+
+type BillFormView struct {
+	Shell
 	Utilities []UtilityOption
 	People    []Person
 	Form      BillForm
 	Fields    map[string]string
-	Bill      BillDetail
+}
 
-	UtilityRows []UtilityRow
-	UtilityID   string
-	MemberRows  []Person
-	InviteRows  []InviteRow
-	InviteURL   string
+type BillShowView struct {
+	Shell
+	People []Person
+	Bill   BillDetail
+}
 
-	InviteHousehold  string
-	InviteEmail      string
-	Token            string
-	ClientID         string
-	RedirectURI      string
-	OAuthState       string
-	LoggedIn         bool
-	EmailMismatch    bool
-	AlreadyMember    bool
+type UtilityEditView struct {
+	Shell
+	UtilityID        string
 	Name             string
-	Email            string
 	Provider         string
 	SelectedCategory string
+	Categories       []Choice
+}
+
+type UtilitiesView struct {
+	Shell
+	Name             string
+	Provider         string
+	SelectedCategory string
+	Categories       []Choice
+	People           []Person
+	UtilityRows      []UtilityRow
+}
+
+type MembersView struct {
+	Shell
+	MemberRows    []Person
+	InviteRows    []InviteRow
+	InviteURL     string
+	DraftName     string
+	DraftCurrency string
+	Currencies    []string
 }
 
 type HouseholdOption struct {

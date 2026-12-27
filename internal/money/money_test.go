@@ -47,4 +47,13 @@ func TestFormat(t *testing.T) {
 	if got := Format(-50, "EUR"); got != "-€0.50" {
 		t.Fatalf("negative format: %s", got)
 	}
+	if got := Format(123456, "USD"); got != "$1,234.56" {
+		t.Fatalf("thousands USD format: %s", got)
+	}
+	if got := Format(241360, "BRL"); got != "R$2,413.60" {
+		t.Fatalf("thousands BRL format: %s", got)
+	}
+	if got := Format(100000000, "USD"); got != "$1,000,000.00" {
+		t.Fatalf("millions USD format: %s", got)
+	}
 }

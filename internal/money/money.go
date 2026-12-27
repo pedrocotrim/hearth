@@ -28,7 +28,26 @@ func Format(cents int64, currency string) string {
 		sign = "-"
 		cents = -cents
 	}
-	return fmt.Sprintf("%s%s%d.%02d", sign, symbol(currency), cents/100, cents%100)
+	return fmt.Sprintf("%s%s%s.%02d", sign, symbol(currency), withCommas(cents/100), cents%100)
+}
+
+func withCommas(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	if len(s) <= 3 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + (len(s)-1)/3)
+	pre := len(s) % 3
+	if pre == 0 {
+		pre = 3
+	}
+	b.WriteString(s[:pre])
+	for i := pre; i < len(s); i += 3 {
+		b.WriteByte(',')
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
 }
 
 func Input(cents int64) string {

@@ -86,6 +86,7 @@ func (s *Store) insertRefresh(ctx context.Context, family, clientID, userID, hou
 }
 
 func (s *Store) RotateRefresh(ctx context.Context, raw, clientID string, ttl time.Duration) (userID, householdID, newRaw string, err error) {
+	reuseDetected := false
 	err = s.withTx(ctx, func(tx *sql.Tx) error {
 		var family, gotClient, expStr string
 		var household, revoked sql.NullString
@@ -101,7 +102,9 @@ func (s *Store) RotateRefresh(ctx context.Context, raw, clientID string, ttl tim
 			if _, qerr = tx.ExecContext(ctx, `UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL`, fmtTS(time.Now().UTC()), family); qerr != nil {
 				return qerr
 			}
-			return ErrRevoked
+			// Return nil so the family revocation commits before surfacing ErrRevoked.
+			reuseDetected = true
+			return nil
 		}
 		if gotClient != clientID {
 			return ErrInvalid
@@ -135,6 +138,9 @@ func (s *Store) RotateRefresh(ctx context.Context, raw, clientID string, ttl tim
 	})
 	if err != nil {
 		return "", "", "", err
+	}
+	if reuseDetected {
+		return "", "", "", ErrRevoked
 	}
 	return userID, householdID, newRaw, nil
 }

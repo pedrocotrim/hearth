@@ -30,7 +30,7 @@ else
   SERVER_OUT := bin/hearth$(TARGET_EXE)
 endif
 
-.PHONY: server servers desktop test
+.PHONY: server servers desktop test test-race
 
 server: export CGO_ENABLED=0
 server: export GOOS:=$(GOOS)
@@ -55,3 +55,7 @@ endif
 
 test:
 	go test ./...
+
+test-race: export CGO_ENABLED=1
+test-race:
+	go test -race ./...

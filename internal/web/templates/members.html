@@ -1,0 +1,91 @@
+{{define "members"}}
+<header class="page-head">
+  <div>
+    <h1>Members</h1>
+    <p class="lede">Amounts in this household are labeled in {{.Currency}}.</p>
+  </div>
+</header>
+{{template "alert" .}}
+<section class="panel stack">
+  <h2>Add someone without an account</h2>
+  <p class="fine">They can be on a bill now. Send an invite later if they should sign in. Use the same email and the invite links to this person.</p>
+  <form method="post" action="/members/participants" class="cluster">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label class="grow">Name<input name="name" required maxlength="80"></label>
+    <label class="grow">Email<input type="email" name="email"></label>
+    <button class="btn" type="submit">Add</button>
+  </form>
+</section>
+{{if .IsOwner}}
+<section class="panel stack">
+  <h2>Invite someone</h2>
+  <p class="fine">They must create an account with this exact email. The link works once and expires in 14 days.</p>
+  <form method="post" action="/members/invite" class="cluster">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label class="grow">Email<input type="email" name="email" required></label>
+    <button class="btn primary" type="submit">Create invite</button>
+  </form>
+  {{if .InviteURL}}
+  <div class="invite-box">
+    <label for="invite-link">Invite link</label>
+    <div class="cluster">
+      <input id="invite-link" readonly value="{{.InviteURL}}">
+      <button class="btn" type="button" data-copy="invite-link">Copy</button>
+    </div>
+  </div>
+  {{end}}
+</section>
+{{end}}
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Joined</th><th>Contributed</th><th></th></tr></thead>
+    <tbody>
+      {{range .MemberRows}}
+      <tr>
+        <td>{{.Name}}{{if .IsSelf}} <span class="muted">you</span>{{end}}</td>
+        <td>{{.Email}}</td>
+        <td>{{if .IsOwner}}Owner{{else if .HasAccount}}Member{{else}}No account{{end}}</td>
+        <td>{{.Joined}}</td>
+        <td class="num">{{.Contributed}}</td>
+        <td>
+          {{if and $.IsOwner (not .IsSelf)}}
+          <form method="post" action="/members/{{.ID}}/remove" hx-confirm="Remove {{.Name}} from the household?">
+            <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+            <button class="linkish danger-text" type="submit">Remove</button>
+          </form>
+          {{end}}
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{if and .IsOwner .InviteRows}}
+<section class="panel">
+  <h2>Pending invites</h2>
+  <ul class="balances">
+    {{range .InviteRows}}
+    <li>
+      <span>{{.Email}} <span class="muted">expires {{.Expires}}</span></span>
+      <form method="post" action="/invites/{{.ID}}/revoke">
+        <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+        <button class="linkish" type="submit">Revoke</button>
+      </form>
+    </li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
+<section class="panel stack">
+  <h2>{{if .IsOwner}}Household settings{{else}}Another household{{end}}</h2>
+  {{if .IsOwner}}
+  <form method="post" action="/households/settings" class="cluster">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label class="grow">Name<input name="name" required maxlength="80" value="{{.HouseholdName}}"></label>
+    <button class="btn" type="submit">Rename</button>
+  </form>
+  {{end}}
+  <h3>Start another household</h3>
+  {{template "household-form" .}}
+</section>
+{{end}}

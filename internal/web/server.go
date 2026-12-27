@@ -175,6 +175,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /utilities/{utilityID}/repeat", s.auth(s.postRepeat))
 
 	mux.HandleFunc("GET /bills", s.auth(s.bills))
+	mux.HandleFunc("GET /bills/export.csv", s.auth(s.exportBillsCSV))
 	mux.HandleFunc("GET /bills/new", s.auth(s.newBill))
 	mux.HandleFunc("GET /bills/split-fields", s.auth(s.splitFields))
 	mux.HandleFunc("POST /bills", s.auth(s.postBill))
@@ -209,25 +210,25 @@ func (s *Server) robots(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, "User-agent: *\nDisallow: /\n")
 }
 
-func (s *Server) render(w http.ResponseWriter, status int, layout string, v View) {
-	if v.Fields == nil {
-		v.Fields = map[string]string{}
+func (s *Server) render(w http.ResponseWriter, status int, layout, content string, sh Shell, data any) {
+	if sh.Year == 0 {
+		sh.Year = time.Now().Year()
 	}
-	if v.Year == 0 {
-		v.Year = time.Now().Year()
+	if sh.AssetVersion == "" {
+		sh.AssetVersion = s.assetVersion
 	}
-	if v.Content != "" {
-		var content bytes.Buffer
-		if err := s.tmpl.ExecuteTemplate(&content, v.Content, v); err != nil {
-			s.log.Error("render", "err", err, "layout", layout, "content", v.Content)
+	if content != "" {
+		var body bytes.Buffer
+		if err := s.tmpl.ExecuteTemplate(&body, content, data); err != nil {
+			s.log.Error("render", "err", err, "layout", layout, "content", content)
 			http.Error(w, "Something went wrong.", http.StatusInternalServerError)
 			return
 		}
-		v.Body = template.HTML(content.String())
+		sh.Body = template.HTML(body.String())
 	}
 	var buf bytes.Buffer
-	if err := s.tmpl.ExecuteTemplate(&buf, layout, v); err != nil {
-		s.log.Error("render", "err", err, "layout", layout, "content", v.Content)
+	if err := s.tmpl.ExecuteTemplate(&buf, layout, sh); err != nil {
+		s.log.Error("render", "err", err, "layout", layout, "content", content)
 		http.Error(w, "Something went wrong.", http.StatusInternalServerError)
 		return
 	}
@@ -236,9 +237,9 @@ func (s *Server) render(w http.ResponseWriter, status int, layout string, v View
 	_, _ = w.Write(buf.Bytes())
 }
 
-func (s *Server) renderPartial(w http.ResponseWriter, name string, v View) {
+func (s *Server) renderPartial(w http.ResponseWriter, name string, data any) {
 	var buf bytes.Buffer
-	if err := s.tmpl.ExecuteTemplate(&buf, name, v); err != nil {
+	if err := s.tmpl.ExecuteTemplate(&buf, name, data); err != nil {
 		s.log.Error("render", "err", err, "content", name)
 		http.Error(w, "Something went wrong.", http.StatusInternalServerError)
 		return
@@ -261,35 +262,32 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	http.Error(w, "Something went wrong.", http.StatusInternalServerError)
 }
 
-func (s *Server) shell(r *http.Request, sc scope, title, active string) View {
-	v := View{
-		Title:         title,
-		Active:        active,
-		CSRF:          csrfFrom(r.Context()),
-		Notice:        noticeText(r.URL.Query().Get("notice")),
-		Year:          time.Now().Year(),
-		AssetVersion:  s.assetVersion,
-		UserName:      sc.User.Name,
-		UserEmail:     sc.User.Email,
-		Fields:        map[string]string{},
-		DraftCurrency: "USD",
-		Currencies:    nil,
+func (s *Server) shell(r *http.Request, sc scope, title, active string) Shell {
+	sh := Shell{
+		Title:        title,
+		Active:       active,
+		CSRF:         csrfFrom(r.Context()),
+		Notice:       noticeText(r.URL.Query().Get("notice")),
+		Year:         time.Now().Year(),
+		AssetVersion: s.assetVersion,
+		UserName:     sc.User.Name,
+		UserEmail:    sc.User.Email,
 	}
 	if sc.Household.ID != "" {
-		v.HasHousehold = true
-		v.HouseholdName = sc.Household.Name
-		v.HouseholdID = sc.Household.ID
-		v.Currency = sc.Household.Currency
-		v.IsOwner = sc.owner()
+		sh.HasHousehold = true
+		sh.HouseholdName = sc.Household.Name
+		sh.HouseholdID = sc.Household.ID
+		sh.Currency = sc.Household.Currency
+		sh.IsOwner = sc.owner()
 		for _, h := range sc.Households {
-			v.Households = append(v.Households, HouseholdOption{
+			sh.Households = append(sh.Households, HouseholdOption{
 				ID:       h.ID,
 				Name:     h.Name,
 				Selected: h.ID == sc.Household.ID,
 			})
 		}
 	}
-	return v
+	return sh
 }
 
 func (s *Server) scope(w http.ResponseWriter, r *http.Request) (scope, error) {

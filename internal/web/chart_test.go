@@ -50,3 +50,22 @@ func TestSpendingChartJSON(t *testing.T) {
 		t.Fatalf("luis %#v", got)
 	}
 }
+
+func TestSpendingChartCapsAt24MonthsAndSkipsCancelled(t *testing.T) {
+	cancelledAt := time.Now()
+	bills := []store.Bill{
+		{PeriodStart: time.Date(2020, 1, 1, 0, 0, 0, 0, time.Local), AmountCents: 1000},
+		{PeriodStart: time.Date(2026, 6, 1, 0, 0, 0, 0, time.Local), AmountCents: 2000},
+		{PeriodStart: time.Date(2026, 6, 1, 0, 0, 0, 0, time.Local), AmountCents: 9999, CancelledAt: &cancelledAt},
+	}
+	var payload chartPayload
+	if err := json.Unmarshal([]byte(spendingChart(bills, "household", "USD")), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Labels) != 24 {
+		t.Fatalf("expected 24 months max, got %d", len(payload.Labels))
+	}
+	if payload.Labels[23] != "Jun 2026" || payload.Datasets[0].Cents[23] != 2000 {
+		t.Fatalf("unexpected final bucket: label=%q cents=%d", payload.Labels[23], payload.Datasets[0].Cents[23])
+	}
+}

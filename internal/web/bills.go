@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"net/http"
@@ -39,11 +40,63 @@ func (s *Server) bills(w http.ResponseWriter, r *http.Request) {
 		}
 		bills = filtered
 	}
-	v := s.shell(r, sc, "Bills", "bills")
-	v.Content = "bills"
-	v.Filter = filter
-	v.BillRows = presentBillRows(bills, sc.SelfID, sc.Household.Currency)
-	s.render(w, http.StatusOK, "app", v)
+	sh := s.shell(r, sc, "Bills", "bills")
+	v := BillsView{
+		Shell:    sh,
+		Filter:   filter,
+		BillRows: presentBillRows(bills, sc.SelfID, sc.Household.Currency),
+	}
+	s.render(w, http.StatusOK, "app", "bills", sh, v)
+}
+
+func (s *Server) exportBillsCSV(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.mustScope(w, r)
+	if !ok {
+		return
+	}
+	bills, err := s.store.Bills(r.Context(), sc.Household.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="hearth-bills.csv"`)
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{"Utility", "Provider", "Category", "Period Start", "Period End", "Due Date", "Amount", "Currency", "Paid By", "Status", "Split Method", "Invoice Ref", "Notes", "Cancelled At"})
+	for _, b := range bills {
+		cancelledAt := ""
+		if b.CancelledAt != nil {
+			cancelledAt = b.CancelledAt.Format("2006-01-02")
+		}
+		_ = cw.Write([]string{
+			csvCell(b.UtilityName),
+			csvCell(b.Provider),
+			csvCell(categoryLabel(b.Category)),
+			b.PeriodStart.Format("2006-01-02"),
+			b.PeriodEnd.Format("2006-01-02"),
+			b.DueDate.Format("2006-01-02"),
+			money.Input(b.AmountCents),
+			sc.Household.Currency,
+			csvCell(b.PaidByName),
+			b.Status(),
+			b.SplitMethod,
+			csvCell(b.InvoiceRef),
+			csvCell(b.Notes),
+			cancelledAt,
+		})
+	}
+	cw.Flush()
+}
+
+func csvCell(s string) string {
+	if s == "" {
+		return ""
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	}
+	return s
 }
 
 func (s *Server) newBill(w http.ResponseWriter, r *http.Request) {
@@ -126,7 +179,7 @@ func (s *Server) splitFields(w http.ResponseWriter, r *http.Request) {
 	}
 	people = applyIncludeFlags(people, form)
 	s.applySplitPreview(&form, people, sc.Household.Currency)
-	s.renderPartial(w, "split-fields", View{
+	s.renderPartial(w, "split-fields", SplitFieldsView{
 		People:   people,
 		Form:     form,
 		Currency: sc.Household.Currency,
@@ -528,14 +581,19 @@ func (s *Server) renderBillForm(w http.ResponseWriter, r *http.Request, sc scope
 	if form.Editing {
 		title = "Edit bill"
 	}
-	v := s.shell(r, sc, title, "bills")
-	v.Content = "bill-new"
-	v.Utilities = utilityOptions(utils)
-	v.People = people
-	v.Form = form
-	v.Fields = fields
-	v.Error = errMsg
-	s.render(w, status, "app", v)
+	if fields == nil {
+		fields = map[string]string{}
+	}
+	sh := s.shell(r, sc, title, "bills")
+	sh.Error = errMsg
+	v := BillFormView{
+		Shell:     sh,
+		Utilities: utilityOptions(utils),
+		People:    people,
+		Form:      form,
+		Fields:    fields,
+	}
+	s.render(w, status, "app", "bill-new", sh, v)
 }
 
 func (s *Server) renderBill(w http.ResponseWriter, r *http.Request, sc scope, billID, errMsg string, status int) {
@@ -569,12 +627,14 @@ func (s *Server) renderBill(w http.ResponseWriter, r *http.Request, sc scope, bi
 	canCancel := !bill.Cancelled() && (bill.PaidByParticipantID != "" || hasPaidShares) && isManager
 	canRestore := bill.Cancelled() && isManager
 	canManageShares := sc.owner() || bill.PaidByParticipantID == sc.SelfID
-	v := s.shell(r, sc, bill.UtilityName, "bills")
-	v.Content = "bill-show"
-	v.Error = errMsg
-	v.People = toPeople(members, sc.User.ID)
-	v.Bill = presentBill(bill, sc.SelfID, sc.Household.Currency, canDelete, canCancel, canRestore, canManageShares)
-	s.render(w, status, "app", v)
+	sh := s.shell(r, sc, bill.UtilityName, "bills")
+	sh.Error = errMsg
+	v := BillShowView{
+		Shell:  sh,
+		People: toPeople(members, sc.User.ID),
+		Bill:   presentBill(bill, sc.SelfID, sc.Household.Currency, canDelete, canCancel, canRestore, canManageShares),
+	}
+	s.render(w, status, "app", "bill-show", sh, v)
 }
 
 func (s *Server) applySplitPreview(form *BillForm, people []Person, currency string) {

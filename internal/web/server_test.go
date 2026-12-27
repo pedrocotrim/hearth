@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -628,6 +629,293 @@ func TestDeleteBillOnRepeatingUtilityStaysDeleted(t *testing.T) {
 	afterDashboard, err := st.Bills(ctx, homes[0].ID)
 	if err != nil || len(afterDashboard) != beforeCount-1 {
 		t.Fatalf("expected %d bills after visiting /, got %d (%v)", beforeCount-1, len(afterDashboard), err)
+	}
+}
+
+func TestCancelAndRestoreBillFlow(t *testing.T) {
+	ts, st := newServer(t)
+	ana := newBrowser(t, ts.URL)
+	ana.register("Ana", "ana@example.com")
+	_, home := ana.followPath("/")
+	ana.submit("/households", url.Values{
+		"_csrf":    {csrf(t, home)},
+		"name":     {"Home"},
+		"currency": {"USD"},
+	}, "Household created.")
+	luis := newBrowser(t, ts.URL)
+	luis.register("Luis", "luis@example.com")
+	_, mpage := ana.followPath("/members")
+	ana.submit("/members/invite", url.Values{"_csrf": {csrf(t, mpage)}, "email": {"luis@example.com"}}, "Invite created")
+	inv := cookieValue(t, ana, "hearth_invite")
+	_, ipage := luis.followPath("/invites/" + inv)
+	luis.submit("/invites/"+inv+"/accept", url.Values{"_csrf": {csrf(t, ipage)}}, "joined the household")
+
+	ctx := context.Background()
+	owner, _ := st.UserByEmail(ctx, "ana@example.com")
+	homes, _ := st.ListHouseholds(ctx, owner.ID)
+	members, _ := st.Members(ctx, homes[0].ID)
+	var anaPart, luisPart string
+	for _, m := range members {
+		if m.Name == "Ana" {
+			anaPart = m.ParticipantID
+		} else {
+			luisPart = m.ParticipantID
+		}
+	}
+	util, _ := st.CreateUtility(ctx, homes[0].ID, "Gas", "Gas Co", "gas")
+	billID, err := st.CreateBill(ctx, store.NewBill{
+		HouseholdID:         homes[0].ID,
+		UtilityID:           util.ID,
+		PeriodStart:         time.Date(2026, 10, 1, 0, 0, 0, 0, time.Local),
+		PeriodEnd:           time.Date(2026, 10, 31, 0, 0, 0, 0, time.Local),
+		DueDate:             time.Date(2026, 11, 10, 0, 0, 0, 0, time.Local),
+		AmountCents:         10000,
+		PaidByParticipantID: anaPart,
+		SplitMethod:         "equal",
+		CreatedBy:           owner.ID,
+		Shares: []store.NewShare{
+			{ParticipantID: anaPart, AmountCents: 5000},
+			{ParticipantID: luisPart, AmountCents: 5000, Paid: true},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, billPage := ana.followPath("/bills/" + billID)
+	if strings.Contains(billPage, "/delete") {
+		t.Fatalf("paid bill should not offer delete:\n%s", billPage)
+	}
+	if !strings.Contains(billPage, "/cancel") {
+		t.Fatalf("paid bill should offer cancel:\n%s", billPage)
+	}
+	ana.submit("/bills/"+billID+"/cancel", url.Values{"_csrf": {csrf(t, billPage)}}, "Bill marked as cancelled / reimbursed.")
+
+	_, dash := ana.followPath("/")
+	if strings.Contains(dash, "Luis owes Ana") {
+		t.Fatalf("cancelled bill should not count toward balances:\n%s", dash)
+	}
+	status, _, _ := ana.get("/bills/" + billID + "/edit")
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("editing cancelled bill got %d, want 422", status)
+	}
+	_, cancelledPage := ana.followPath("/bills/" + billID)
+	ana.submit("/bills/"+billID+"/restore", url.Values{"_csrf": {csrf(t, cancelledPage)}}, "Bill restored.")
+	_, restoredPage := ana.followPath("/bills/" + billID)
+	if !strings.Contains(restoredPage, "Settled") {
+		t.Fatalf("restored bill should be settled again:\n%s", restoredPage)
+	}
+}
+
+func TestShareToggleRBAC(t *testing.T) {
+	ts, st := newServer(t)
+	ana := newBrowser(t, ts.URL)
+	ana.register("Ana", "ana@example.com")
+	_, home := ana.followPath("/")
+	ana.submit("/households", url.Values{"_csrf": {csrf(t, home)}, "name": {"Home"}, "currency": {"USD"}}, "Household created.")
+	luis := newBrowser(t, ts.URL)
+	luis.register("Luis", "luis@example.com")
+	_, mpage := ana.followPath("/members")
+	ana.submit("/members/invite", url.Values{"_csrf": {csrf(t, mpage)}, "email": {"luis@example.com"}}, "Invite created")
+	inv := cookieValue(t, ana, "hearth_invite")
+	_, ipage := luis.followPath("/invites/" + inv)
+	luis.submit("/invites/"+inv+"/accept", url.Values{"_csrf": {csrf(t, ipage)}}, "joined the household")
+
+	ctx := context.Background()
+	owner, _ := st.UserByEmail(ctx, "ana@example.com")
+	homes, _ := st.ListHouseholds(ctx, owner.ID)
+	kid, _ := st.AddParticipant(ctx, homes[0].ID, "Kid", "")
+	members, _ := st.Members(ctx, homes[0].ID)
+	var anaPart, luisPart string
+	for _, m := range members {
+		switch m.Name {
+		case "Ana":
+			anaPart = m.ParticipantID
+		case "Luis":
+			luisPart = m.ParticipantID
+		}
+	}
+	util, _ := st.CreateUtility(ctx, homes[0].ID, "Water", "", "water")
+	billID, _ := st.CreateBill(ctx, store.NewBill{
+		HouseholdID:         homes[0].ID,
+		UtilityID:           util.ID,
+		PeriodStart:         time.Date(2026, 10, 1, 0, 0, 0, 0, time.Local),
+		PeriodEnd:           time.Date(2026, 10, 31, 0, 0, 0, 0, time.Local),
+		DueDate:             time.Date(2026, 11, 10, 0, 0, 0, 0, time.Local),
+		AmountCents:         9000,
+		PaidByParticipantID: anaPart,
+		SplitMethod:         "equal",
+		CreatedBy:           owner.ID,
+		Shares: []store.NewShare{
+			{ParticipantID: anaPart, AmountCents: 3000},
+			{ParticipantID: luisPart, AmountCents: 3000},
+			{ParticipantID: kid, AmountCents: 3000},
+		},
+	})
+	_, luisPage := luis.followPath("/bills/" + billID)
+	status, _, _ := luis.post("/bills/"+billID+"/paid", url.Values{
+		"_csrf":          {csrf(t, luisPage)},
+		"participant_id": {kid},
+		"paid":           {"1"},
+	})
+	if status != http.StatusForbidden {
+		t.Fatalf("non-owner non-payer toggling kid share got %d, want 403", status)
+	}
+	luis.submit("/bills/"+billID+"/paid", url.Values{
+		"_csrf":          {csrf(t, luisPage)},
+		"participant_id": {luisPart},
+		"paid":           {"1"},
+	}, "marked as paid")
+}
+
+func TestChangePasswordFlow(t *testing.T) {
+	ts, _ := newServer(t)
+	ana := newBrowser(t, ts.URL)
+	ana.register("Ana", "ana@example.com")
+	_, acct := ana.followPath("/account")
+	status, body, _ := ana.post("/account/password", url.Values{
+		"_csrf":            {csrf(t, acct)},
+		"current_password": {"wrong-password"},
+		"new_password":     {"new-secure-password"},
+		"confirm_password": {"new-secure-password"},
+	})
+	if status != http.StatusUnprocessableEntity || !strings.Contains(body, "Current password is incorrect.") {
+		t.Fatalf("wrong current password: %d %s", status, body)
+	}
+	ana.submit("/account/password", url.Values{
+		"_csrf":            {csrf(t, acct)},
+		"current_password": {"correct-horse"},
+		"new_password":     {"new-secure-password"},
+		"confirm_password": {"new-secure-password"},
+	}, "Password updated.")
+	ana.submit("/logout", url.Values{"_csrf": {csrf(t, acct)}}, "Log in")
+	_, login := ana.followPath("/login")
+	ana.submit("/oauth/authorize", url.Values{
+		"_csrf":         {csrf(t, login)},
+		"state":         {inputValue(t, login, "state")},
+		"client_id":     {inputValue(t, login, "client_id")},
+		"redirect_uri":  {inputValue(t, login, "redirect_uri")},
+		"response_type": {"code"},
+		"email":         {"ana@example.com"},
+		"password":      {"new-secure-password"},
+	}, "Start a household")
+}
+
+func TestEditBillWithDepartedParticipant(t *testing.T) {
+	ts, st := newServer(t)
+	ana := newBrowser(t, ts.URL)
+	ana.register("Ana", "ana@example.com")
+	_, home := ana.followPath("/")
+	ana.submit("/households", url.Values{"_csrf": {csrf(t, home)}, "name": {"Home"}, "currency": {"USD"}}, "Household created.")
+	ctx := context.Background()
+	owner, _ := st.UserByEmail(ctx, "ana@example.com")
+	homes, _ := st.ListHouseholds(ctx, owner.ID)
+	kid, _ := st.AddParticipant(ctx, homes[0].ID, "Kid", "")
+	members, _ := st.Members(ctx, homes[0].ID)
+	anaPart := members[0].ParticipantID
+	util, _ := st.CreateUtility(ctx, homes[0].ID, "Internet", "ISP", "internet")
+	billID, _ := st.CreateBill(ctx, store.NewBill{
+		HouseholdID:         homes[0].ID,
+		UtilityID:           util.ID,
+		PeriodStart:         time.Date(2026, 10, 1, 0, 0, 0, 0, time.Local),
+		PeriodEnd:           time.Date(2026, 10, 31, 0, 0, 0, 0, time.Local),
+		DueDate:             time.Date(2026, 11, 10, 0, 0, 0, 0, time.Local),
+		AmountCents:         10000,
+		PaidByParticipantID: kid,
+		SplitMethod:         "equal",
+		CreatedBy:           owner.ID,
+		Shares: []store.NewShare{
+			{ParticipantID: anaPart, AmountCents: 5000, Paid: true},
+			{ParticipantID: kid, AmountCents: 5000},
+		},
+	})
+	if err := st.RemoveParticipant(ctx, homes[0].ID, kid); err != nil {
+		t.Fatal(err)
+	}
+	_, editPage := ana.followPath("/bills/" + billID + "/edit")
+	if !strings.Contains(editPage, "Kid") || !strings.Contains(editPage, "removed") {
+		t.Fatalf("expected removed participant on edit page:\n%s", editPage)
+	}
+	ana.submit("/bills/"+billID, url.Values{
+		"_csrf":              {csrf(t, editPage)},
+		"editing":            {"1"},
+		"bill_id":            {billID},
+		"utility_id":         {util.ID},
+		"period_start":       {"2026-10-01"},
+		"period_end":         {"2026-10-31"},
+		"due_date":           {"2026-11-12"},
+		"amount":             {"100.00"},
+		"paid_by":            {kid},
+		"split_method":       {"equal"},
+		"includes_sent":      {"1"},
+		"include_" + anaPart: {"1"},
+		"include_" + kid:     {"1"},
+		"notes":              {"updated note"},
+	}, "Bill updated.")
+}
+
+func TestExportBillsCSV(t *testing.T) {
+	ts, st := newServer(t)
+	ana := newBrowser(t, ts.URL)
+	ana.register("Ana", "ana@example.com")
+	_, home := ana.followPath("/")
+	ana.submit("/households", url.Values{"_csrf": {csrf(t, home)}, "name": {"Home"}, "currency": {"USD"}}, "Household created.")
+	ctx := context.Background()
+	owner, _ := st.UserByEmail(ctx, "ana@example.com")
+	homes, _ := st.ListHouseholds(ctx, owner.ID)
+	members, _ := st.Members(ctx, homes[0].ID)
+	util, _ := st.CreateUtility(ctx, homes[0].ID, "=SUM(1,1)", "Co", "other")
+	_, _ = st.CreateBill(ctx, store.NewBill{
+		HouseholdID: homes[0].ID,
+		UtilityID:   util.ID,
+		PeriodStart: time.Date(2026, 10, 1, 0, 0, 0, 0, time.Local),
+		PeriodEnd:   time.Date(2026, 10, 31, 0, 0, 0, 0, time.Local),
+		DueDate:     time.Date(2026, 11, 10, 0, 0, 0, 0, time.Local),
+		AmountCents: 12345,
+		SplitMethod: "equal",
+		CreatedBy:   owner.ID,
+		Shares:      []store.NewShare{{ParticipantID: members[0].ParticipantID, AmountCents: 12345}},
+	})
+	status, body, header := ana.get("/bills/export.csv")
+	if status != http.StatusOK {
+		t.Fatalf("csv status %d", status)
+	}
+	if !strings.HasPrefix(header.Get("Content-Type"), "text/csv") {
+		t.Fatalf("content type %q", header.Get("Content-Type"))
+	}
+	if !strings.Contains(body, "'=SUM(1,1)") || !strings.Contains(body, "123.45") {
+		t.Fatalf("unexpected csv:\n%s", body)
+	}
+}
+
+func TestConcurrentRefreshGrace(t *testing.T) {
+	ts, _ := newServer(t)
+	ana := newBrowser(t, ts.URL)
+	ana.register("Ana", "ana@example.com")
+	refresh := cookieValue(t, ana, "hearth_refresh")
+
+	u, _ := url.Parse(ts.URL)
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			jar, _ := cookiejar.New(nil)
+			jar.SetCookies(u, []*http.Cookie{{Name: "hearth_refresh", Value: refresh, Path: "/"}})
+			cl := &http.Client{Jar: jar, CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+			resp, err := cl.Get(ts.URL + "/")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = resp.Body.Close()
+			codes[idx] = resp.StatusCode
+		}(i)
+	}
+	wg.Wait()
+	if codes[0] != http.StatusOK || codes[1] != http.StatusOK {
+		t.Fatalf("expected both concurrent refreshes to succeed (200), got %v", codes)
 	}
 }
 

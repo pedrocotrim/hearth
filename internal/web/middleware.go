@@ -188,13 +188,17 @@ func (l *rateLimiter) allow(key string) bool {
 			for len(l.hits) > 10000 {
 				var oldestKey string
 				var oldestTime time.Time
+				oldestBlocked := true
 				first := true
 				for k, times := range l.hits {
 					last := times[len(times)-1]
-					if first || last.Before(oldestTime) {
+					blocked := len(times) >= l.limit
+					// Prefer evicting non-blocked keys so floods cannot unlock rate-limited callers.
+					if first || (!blocked && oldestBlocked) || (blocked == oldestBlocked && last.Before(oldestTime)) {
 						first = false
 						oldestKey = k
 						oldestTime = last
+						oldestBlocked = blocked
 					}
 				}
 				if first {

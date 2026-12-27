@@ -41,10 +41,9 @@ func (s *Server) getLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := s.authBase(r, "Log in")
-	v.Content = "login"
 	s.attachInvite(r, &v)
 	s.prepareOAuthForm(w, r, &v)
-	s.render(w, http.StatusOK, "auth", v)
+	s.render(w, http.StatusOK, "auth", "login", v.Shell, v)
 }
 
 func (s *Server) getRegister(w http.ResponseWriter, r *http.Request) {
@@ -57,13 +56,12 @@ func (s *Server) getRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := s.authBase(r, "Create account")
-	v.Content = "register"
 	s.attachInvite(r, &v)
 	if v.Token != "" {
 		v.Email = v.InviteEmail
 	}
 	s.prepareOAuthForm(w, r, &v)
-	s.render(w, http.StatusOK, "auth", v)
+	s.render(w, http.StatusOK, "auth", "register", v.Shell, v)
 }
 
 func (s *Server) postRegister(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +70,6 @@ func (s *Server) postRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := s.authBase(r, "Create account")
-	v.Content = "register"
 	s.attachInvite(r, &v)
 	name, nameOK := cleanName(r.FormValue("name"), 80)
 	email, emailOK := cleanEmail(r.FormValue("email"))
@@ -94,13 +91,13 @@ func (s *Server) postRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	if v.Error != "" {
 		s.prepareOAuthForm(w, r, &v)
-		s.render(w, http.StatusUnprocessableEntity, "auth", v)
+		s.render(w, http.StatusUnprocessableEntity, "auth", "register", v.Shell, v)
 		return
 	}
 	if !s.oauthStateOK(r) {
 		v.Error = "The form expired. Refresh the page and try again."
 		s.prepareOAuthForm(w, r, &v)
-		s.render(w, http.StatusForbidden, "auth", v)
+		s.render(w, http.StatusForbidden, "auth", "register", v.Shell, v)
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
@@ -112,7 +109,7 @@ func (s *Server) postRegister(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrConflict) {
 		v.Error = "An account with that email already exists. Log in instead."
 		s.prepareOAuthForm(w, r, &v)
-		s.render(w, http.StatusUnprocessableEntity, "auth", v)
+		s.render(w, http.StatusUnprocessableEntity, "auth", "register", v.Shell, v)
 		return
 	}
 	if err != nil {
@@ -139,9 +136,8 @@ func (s *Server) getAccount(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	v := s.shell(r, sc, "Account", "")
-	v.Content = "account"
-	s.render(w, http.StatusOK, "app", v)
+	sh := s.shell(r, sc, "Account", "")
+	s.render(w, http.StatusOK, "app", "account", sh, AccountView{Shell: sh})
 }
 
 func (s *Server) postChangePassword(w http.ResponseWriter, r *http.Request) {
@@ -165,10 +161,9 @@ func (s *Server) postChangePassword(w http.ResponseWriter, r *http.Request) {
 		msg = "New password confirmation does not match."
 	}
 	if msg != "" {
-		v := s.shell(r, sc, "Account", "")
-		v.Content = "account"
-		v.Error = msg
-		s.render(w, http.StatusUnprocessableEntity, "app", v)
+		sh := s.shell(r, sc, "Account", "")
+		sh.Error = msg
+		s.render(w, http.StatusUnprocessableEntity, "app", "account", sh, AccountView{Shell: sh})
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(next), bcryptCost)
@@ -204,11 +199,10 @@ func (s *Server) getInvite(w http.ResponseWriter, r *http.Request) {
 	acc, user, ok := s.optionalUser(w, r)
 	if !ok {
 		v := s.authBase(r, "Join household")
-		v.Content = "invite"
 		v.Token = raw
 		v.InviteHousehold = inv.HouseholdName
 		v.InviteEmail = inv.Email
-		s.render(w, http.StatusOK, "auth", v)
+		s.render(w, http.StatusOK, "auth", "invite", v.Shell, v)
 		return
 	}
 	sc, err := s.scopeFor(w, r, user, acc)
@@ -216,13 +210,14 @@ func (s *Server) getInvite(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	v := s.shell(r, sc, "Join household", "")
-	v.Content = "invite"
-	v.Token = raw
-	v.InviteHousehold = inv.HouseholdName
-	v.InviteEmail = inv.Email
-	v.LoggedIn = true
-	v.EmailMismatch = !strings.EqualFold(user.Email, inv.Email)
+	v := AuthView{
+		Shell:           s.shell(r, sc, "Join household", ""),
+		Token:           raw,
+		InviteHousehold: inv.HouseholdName,
+		InviteEmail:     inv.Email,
+		LoggedIn:        true,
+		EmailMismatch:   !strings.EqualFold(user.Email, inv.Email),
+	}
 	if !v.EmailMismatch {
 		_, memberErr := s.store.Membership(r.Context(), inv.HouseholdID, user.ID)
 		switch {
@@ -234,9 +229,8 @@ func (s *Server) getInvite(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// shell reads CSRF from context, which the public invite route does not set via auth.
 	v.CSRF = csrfFrom(r.Context())
-	s.render(w, http.StatusOK, "app", v)
+	s.render(w, http.StatusOK, "app", "invite", v.Shell, v)
 }
 
 func (s *Server) postAcceptInvite(w http.ResponseWriter, r *http.Request) {
@@ -262,15 +256,16 @@ func (s *Server) postAcceptInvite(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, scopeErr)
 			return
 		}
-		v := s.shell(r, sc, "Join household", "")
-		v.Content = "invite"
-		v.Token = raw
-		v.InviteHousehold = inv.HouseholdName
-		v.InviteEmail = inv.Email
-		v.LoggedIn = true
-		v.EmailMismatch = true
+		v := AuthView{
+			Shell:           s.shell(r, sc, "Join household", ""),
+			Token:           raw,
+			InviteHousehold: inv.HouseholdName,
+			InviteEmail:     inv.Email,
+			LoggedIn:        true,
+			EmailMismatch:   true,
+		}
 		v.Error = "This invite was sent to a different email."
-		s.render(w, http.StatusUnprocessableEntity, "app", v)
+		s.render(w, http.StatusUnprocessableEntity, "app", "invite", v.Shell, v)
 		return
 	}
 	householdID, err := s.store.AcceptInvite(r.Context(), raw, user.ID, user.Email)
@@ -289,26 +284,26 @@ func (s *Server) postAcceptInvite(w http.ResponseWriter, r *http.Request) {
 	s.redirect(w, r, "/?notice=joined")
 }
 
-func (s *Server) authBase(r *http.Request, title string) View {
-	return View{
-		Title:        title,
-		CSRF:         csrfFrom(r.Context()),
-		Year:         time.Now().Year(),
-		AssetVersion: s.assetVersion,
-		Fields:       map[string]string{},
+func (s *Server) authBase(r *http.Request, title string) AuthView {
+	return AuthView{
+		Shell: Shell{
+			Title:        title,
+			CSRF:         csrfFrom(r.Context()),
+			Year:         time.Now().Year(),
+			AssetVersion: s.assetVersion,
+		},
 	}
 }
 
 func (s *Server) authError(w http.ResponseWriter, r *http.Request, content, message string, status int) {
 	v := s.authBase(r, "Hearth")
-	v.Content = content
 	v.Error = message
 	v.Email = strings.TrimSpace(r.FormValue("email"))
 	s.attachInvite(r, &v)
-	s.render(w, status, "auth", v)
+	s.render(w, status, "auth", content, v.Shell, v)
 }
 
-func (s *Server) attachInvite(r *http.Request, v *View) {
+func (s *Server) attachInvite(r *http.Request, v *AuthView) {
 	raw, email, household, problem, err := s.invitePreview(r)
 	if err != nil {
 		s.log.Error("invite preview", "err", err)
@@ -357,18 +352,18 @@ func (s *Server) renderInviteProblem(w http.ResponseWriter, r *http.Request, pro
 			s.fail(w, r, err)
 			return
 		}
-		v := s.shell(r, sc, "Invite", "")
-		v.Content = "invite"
-		v.LoggedIn = true
+		v := AuthView{
+			Shell:    s.shell(r, sc, "Invite", ""),
+			LoggedIn: true,
+		}
 		v.Error = problem
 		v.CSRF = csrfFrom(r.Context())
-		s.render(w, http.StatusOK, "app", v)
+		s.render(w, http.StatusOK, "app", "invite", v.Shell, v)
 		return
 	}
 	v := s.authBase(r, "Invite")
-	v.Content = "invite"
 	v.Error = problem
-	s.render(w, http.StatusOK, "auth", v)
+	s.render(w, http.StatusOK, "auth", "invite", v.Shell, v)
 }
 
 func inviteProblem(err error) string {

@@ -20,18 +20,21 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sc.Household.ID == "" {
-		v := s.shell(r, sc, "Create household", "ledger")
-		v.Content = "onboarding"
-		v.Currencies = money.Currencies()
-		s.render(w, http.StatusOK, "app", v)
+		v := OnboardingView{
+			Shell:         s.shell(r, sc, "Create household", "ledger"),
+			DraftCurrency: "USD",
+			Currencies:    money.Currencies(),
+		}
+		s.render(w, http.StatusOK, "app", "onboarding", v.Shell, v)
 		return
 	}
 	bills, members, utils, ok := s.householdLists(w, r, sc.Household.ID)
 	if !ok {
 		return
 	}
-	v := s.shell(r, sc, sc.Household.Name, "ledger")
-	v.Content = "dashboard"
+	v := DashboardView{
+		Shell: s.shell(r, sc, sc.Household.Name, "ledger"),
+	}
 	lines, youOwe, owed := buildBalances(sc.SelfID, sc.Household.Currency, bills)
 	v.BalanceLines = lines
 	v.YouOwe = money.Format(youOwe, sc.Household.Currency)
@@ -60,7 +63,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Latest = presentBillRows(latest, sc.SelfID, sc.Household.Currency)
 	}
-	s.render(w, http.StatusOK, "app", v)
+	s.render(w, http.StatusOK, "app", "dashboard", v.Shell, v)
 }
 
 func (s *Server) postHousehold(w http.ResponseWriter, r *http.Request) {
@@ -350,15 +353,17 @@ func (s *Server) postUpdateUtility(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderUtilityEdit(w http.ResponseWriter, r *http.Request, sc scope, name, provider, category, errMsg string, status int) {
-	v := s.shell(r, sc, "Edit utility", "utilities")
-	v.Content = "utility-edit"
-	v.UtilityID = r.PathValue("utilityID")
-	v.Name = name
-	v.Provider = provider
-	v.SelectedCategory = category
-	v.Categories = categories()
-	v.Error = errMsg
-	s.render(w, status, "app", v)
+	sh := s.shell(r, sc, "Edit utility", "utilities")
+	sh.Error = errMsg
+	v := UtilityEditView{
+		Shell:            sh,
+		UtilityID:        r.PathValue("utilityID"),
+		Name:             name,
+		Provider:         provider,
+		SelectedCategory: category,
+		Categories:       categories(),
+	}
+	s.render(w, status, "app", "utility-edit", sh, v)
 }
 
 func (s *Server) postExemptions(w http.ResponseWriter, r *http.Request) {
@@ -470,16 +475,19 @@ func (s *Server) householdFormError(w http.ResponseWriter, r *http.Request) {
 		s.renderMembers(w, r, sc, "Enter a household name and currency.", http.StatusUnprocessableEntity, r.FormValue("name"), r.FormValue("currency"))
 		return
 	}
-	v := s.shell(r, sc, "Create household", "ledger")
-	v.Content = "onboarding"
-	v.Error = "Enter a household name and currency."
-	v.DraftName = strings.TrimSpace(r.FormValue("name"))
-	v.DraftCurrency = r.FormValue("currency")
-	if !money.Valid(v.DraftCurrency) {
-		v.DraftCurrency = "USD"
+	sh := s.shell(r, sc, "Create household", "ledger")
+	sh.Error = "Enter a household name and currency."
+	draftCurrency := r.FormValue("currency")
+	if !money.Valid(draftCurrency) {
+		draftCurrency = "USD"
 	}
-	v.Currencies = money.Currencies()
-	s.render(w, http.StatusUnprocessableEntity, "app", v)
+	v := OnboardingView{
+		Shell:         sh,
+		DraftName:     strings.TrimSpace(r.FormValue("name")),
+		DraftCurrency: draftCurrency,
+		Currencies:    money.Currencies(),
+	}
+	s.render(w, http.StatusUnprocessableEntity, "app", "onboarding", sh, v)
 }
 
 func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, sc scope, errMsg string, status int, draftName, draftCurrency string) {
@@ -493,10 +501,14 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, sc scope,
 		s.fail(w, r, err)
 		return
 	}
-	v := s.shell(r, sc, "Members", "members")
-	v.Content = "members"
-	v.Error = errMsg
-	v.MemberRows = toPeople(members, sc.User.ID)
+	sh := s.shell(r, sc, "Members", "members")
+	sh.Error = errMsg
+	v := MembersView{
+		Shell:      sh,
+		MemberRows: toPeople(members, sc.User.ID),
+		Currencies: money.Currencies(),
+		DraftName:  strings.TrimSpace(draftName),
+	}
 	if err := s.store.EnsureRecurring(r.Context(), sc.Household.ID, time.Now()); err != nil {
 		s.fail(w, r, err)
 		return
@@ -516,8 +528,6 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, sc scope,
 	for i := range v.MemberRows {
 		v.MemberRows[i].Contributed = contributionLabel(contributed[v.MemberRows[i].ID], total, sc.Household.Currency)
 	}
-	v.Currencies = money.Currencies()
-	v.DraftName = strings.TrimSpace(draftName)
 	v.DraftCurrency = draftCurrency
 	if !money.Valid(v.DraftCurrency) {
 		v.DraftCurrency = "USD"
@@ -535,7 +545,7 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, sc scope,
 			v.InviteURL = s.absolute(r, "/invites/"+c.Value)
 		}
 	}
-	s.render(w, status, "app", v)
+	s.render(w, status, "app", "members", sh, v)
 }
 
 func (s *Server) renderUtilities(w http.ResponseWriter, r *http.Request, sc scope, errMsg string, status int) {
@@ -544,13 +554,15 @@ func (s *Server) renderUtilities(w http.ResponseWriter, r *http.Request, sc scop
 		s.fail(w, r, err)
 		return
 	}
-	v := s.shell(r, sc, "Utilities", "utilities")
-	v.Content = "utilities"
-	v.Error = errMsg
-	v.Categories = categories()
-	v.Name = strings.TrimSpace(r.FormValue("name"))
-	v.Provider = strings.TrimSpace(r.FormValue("provider"))
-	v.SelectedCategory = r.FormValue("category")
+	sh := s.shell(r, sc, "Utilities", "utilities")
+	sh.Error = errMsg
+	v := UtilitiesView{
+		Shell:            sh,
+		Categories:       categories(),
+		Name:             strings.TrimSpace(r.FormValue("name")),
+		Provider:         strings.TrimSpace(r.FormValue("provider")),
+		SelectedCategory: r.FormValue("category"),
+	}
 	members, err := s.store.Members(r.Context(), sc.Household.ID)
 	if err != nil {
 		s.fail(w, r, err)
@@ -583,5 +595,5 @@ func (s *Server) renderUtilities(w http.ResponseWriter, r *http.Request, sc scop
 			People:   rowPeople,
 		})
 	}
-	s.render(w, status, "app", v)
+	s.render(w, status, "app", "utilities", sh, v)
 }

@@ -1,0 +1,109 @@
+{{define "head"}}
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"responseHandling":[{"code":"204","swap":false},{"code":"422","swap":true},{"code":"429","swap":true},{"code":"[23]..","swap":true},{"code":"[45]..","swap":false,"error":true}]}'>
+<title>{{.Title}} · Hearth</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
+<script src="/static/htmx.min.js?v={{.AssetVersion}}" defer></script>
+<script src="/static/chart.umd.js?v={{.AssetVersion}}" defer></script>
+<script src="/static/ui.js?v={{.AssetVersion}}" defer></script>
+{{end}}
+
+{{define "mark"}}
+<svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+  <rect width="32" height="32" rx="8" fill="#c4622d"/>
+  <path fill="#fff7ee" d="M16.2 6.5c.2 3.2 1.6 4.8 3.2 6.2 1.8 1.6 3.6 3.2 3.6 6.3 0 3.7-3 6.5-6.8 6.5s-6.8-2.8-6.8-6.5c0-2.2.8-3.8 2.1-5.2.7 1.5 1.6 2.2 2.7 2.2.2-2.4-.2-4.6-.1-6.5.7 1.2 1.4 2.1 2.1 3z"/>
+</svg>
+{{end}}
+
+{{define "brand"}}
+<span class="brand">
+  {{template "mark" .}}
+  <span><strong>Hearth</strong><small>Household ledger</small></span>
+</span>
+{{end}}
+
+{{define "alert"}}
+{{if .Error}}<p class="alert" role="alert">{{.Error}}</p>{{end}}
+{{end}}
+
+{{define "auth"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>{{template "head" .}}</head>
+<body>
+  <div id="csrf" data-token="{{.CSRF}}" hidden></div>
+  <div class="auth-body" hx-boost="true">
+    <main class="auth-card" id="main">
+      {{template "brand" .}}
+      {{.Body}}
+      <p class="fine">© {{.Year}} Hearth</p>
+    </main>
+  </div>
+</body>
+</html>
+{{end}}
+
+{{define "app"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>{{template "head" .}}</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div id="csrf" data-token="{{.CSRF}}" hidden></div>
+  <div class="shell" hx-boost="true">
+    <aside class="sidebar">
+      <a class="brand" href="/">{{template "mark" .}}<span><strong>Hearth</strong><small>Household ledger</small></span></a>
+      {{if .HasHousehold}}
+        {{if gt (len .Households) 1}}
+        <form class="switcher" method="post" action="/households/switch">
+          <input type="hidden" name="_csrf" value="{{.CSRF}}">
+          <label class="sr-only" for="household">Household</label>
+          <select id="household" name="household_id">
+            {{range .Households}}
+            <option value="{{.ID}}" {{if .Selected}}selected{{end}}>{{.Name}}</option>
+            {{end}}
+          </select>
+          <button class="btn tiny" type="submit">Switch</button>
+        </form>
+        {{else}}
+        <p class="household-name">{{.HouseholdName}}</p>
+        {{end}}
+        <nav aria-label="Primary">
+          <a href="/" class="{{if eq .Active "ledger"}}active{{end}}">Ledger</a>
+          <a href="/bills" class="{{if eq .Active "bills"}}active{{end}}">Bills</a>
+          <a href="/utilities" class="{{if eq .Active "utilities"}}active{{end}}">Utilities</a>
+          <a href="/members" class="{{if eq .Active "members"}}active{{end}}">Members</a>
+        </nav>
+      {{end}}
+      <div class="side-foot">
+        <p class="who"><strong>{{.UserName}}</strong><span>{{.UserEmail}}</span></p>
+        <a class="linkish" href="/account">Account</a>
+        <form method="post" action="/logout">
+          <input type="hidden" name="_csrf" value="{{.CSRF}}">
+          <button class="linkish" type="submit">Log out</button>
+        </form>
+      </div>
+    </aside>
+    <div class="workspace">
+      <main id="main">
+        {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+        {{.Body}}
+      </main>
+    </div>
+  </div>
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
+    <form method="dialog" class="stack">
+      <h2 id="confirm-title">Please confirm</h2>
+      <p data-confirm-message></p>
+      <div class="cluster">
+        <button class="btn" value="cancel" type="submit">Cancel</button>
+        <button class="btn danger" value="confirm" type="submit">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
+{{end}}

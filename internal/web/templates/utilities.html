@@ -1,0 +1,97 @@
+{{define "utility-edit"}}
+<header class="page-head">
+  <div>
+    <h1>Edit utility</h1>
+    <p class="lede">Changes to the utility's name, provider, or category also update its existing bills.</p>
+  </div>
+</header>
+{{template "alert" .}}
+<form method="post" action="/utilities/{{.UtilityID}}" class="panel stack">
+  <input type="hidden" name="_csrf" value="{{.CSRF}}">
+  <div class="dates">
+    <label>Name<input name="name" required maxlength="80" value="{{.Name}}"></label>
+    <label>Provider<input name="provider" maxlength="80" value="{{.Provider}}"></label>
+    <label>Category
+      <select name="category" required>
+        {{range .Categories}}
+        <option value="{{.Value}}" {{if eq $.SelectedCategory .Value}}selected{{end}}>{{.Label}}</option>
+        {{end}}
+      </select>
+    </label>
+  </div>
+  <div class="cluster">
+    <button class="btn primary" type="submit">Save changes</button>
+    <a class="btn" href="/utilities">Cancel</a>
+  </div>
+</form>
+{{end}}
+
+{{define "utilities"}}
+<header class="page-head">
+  <div>
+    <h1>Utilities</h1>
+    <p class="lede">Electricity, water, internet, rent — whatever this household splits.</p>
+  </div>
+</header>
+{{template "alert" .}}
+<form method="post" action="/utilities" class="panel stack">
+  <input type="hidden" name="_csrf" value="{{.CSRF}}">
+  <div class="dates">
+    <label>Name<input name="name" required maxlength="80" value="{{.Name}}"></label>
+    <label>Provider<input name="provider" maxlength="80" value="{{.Provider}}"></label>
+    <label>Category
+      <select name="category">
+        {{range .Categories}}
+        <option value="{{.Value}}" {{if or (eq $.SelectedCategory .Value) (and (eq $.SelectedCategory "") (eq .Value "electric"))}}selected{{end}}>{{.Label}}</option>
+        {{end}}
+      </select>
+    </label>
+  </div>
+  {{if .People}}
+  <fieldset class="stack">
+    <legend>Who shares this utility</legend>
+    <p class="fine">Everyone is included. Uncheck someone to leave them off bills for this utility.</p>
+    <input type="hidden" name="includes_sent" value="1">
+    <div class="people-grid">
+      {{range .People}}
+      <label class="check"><input type="checkbox" name="include_{{.ID}}" value="1" checked> {{.Name}}</label>
+      {{end}}
+    </div>
+  </fieldset>
+  {{end}}
+  <button class="btn primary" type="submit">Add utility</button>
+</form>
+{{if .UtilityRows}}
+<div class="stack">
+  {{range .UtilityRows}}
+  <section class="panel stack">
+    <div class="section-head">
+      <h2>{{.Name}}</h2>
+      {{if $.IsOwner}}<a class="btn" href="/utilities/{{.ID}}/edit">Edit utility</a>{{end}}
+    </div>
+    <p class="muted">{{.Provider}} · {{.Category}}</p>
+    <form method="post" action="/utilities/{{.ID}}/exemptions" class="stack"
+      hx-post="/utilities/{{.ID}}/exemptions" hx-trigger="change" hx-target="#utility-feedback-{{.ID}}" hx-swap="innerHTML">
+      <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+      <input type="hidden" name="includes_sent" value="1">
+      <p class="fine">Changes to who shares this utility are saved immediately and affect new bills.</p>
+      <div class="people-grid">
+        {{range .People}}
+        <label class="check"><input type="checkbox" name="include_{{.ID}}" value="1" {{if .Included}}checked{{end}}> {{.Name}}</label>
+        {{end}}
+      </div>
+    </form>
+    <form method="post" action="/utilities/{{.ID}}/repeat" class="stack"
+      hx-post="/utilities/{{.ID}}/repeat" hx-trigger="change" hx-target="#utility-feedback-{{.ID}}" hx-swap="innerHTML">
+      <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+      <label class="check"><input type="checkbox" name="repeats" value="1" {{if .Repeats}}checked{{end}}> Repeat every month</label>
+      <p class="fine">After a period starts, opening Hearth copies the latest bill for this utility, moves the dates forward one month, and leaves the new bill unpaid.</p>
+    </form>
+    <p id="utility-feedback-{{.ID}}" class="field-error utility-feedback" role="status" aria-live="polite"></p>
+  </section>
+  {{end}}
+</div>
+{{else}}
+<p class="empty">No utilities yet.</p>
+{{end}}
+{{end}}

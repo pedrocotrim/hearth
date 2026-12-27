@@ -79,7 +79,8 @@
     }
     var frac = String(cents % 100);
     if (frac.length < 2) frac = "0" + frac;
-    return sign + symbol + Math.floor(cents / 100) + "." + frac;
+    var whole = String(Math.floor(cents / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return sign + symbol + whole + "." + frac;
   }
 
   function renderSpendingChart() {
