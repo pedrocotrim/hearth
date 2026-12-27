@@ -42,9 +42,10 @@ func (s *Server) bills(w http.ResponseWriter, r *http.Request) {
 	}
 	sh := s.shell(r, sc, "Bills", "bills")
 	v := BillsView{
-		Shell:    sh,
-		Filter:   filter,
-		BillRows: presentBillRows(bills, sc.SelfID, sc.Household.Currency),
+		Shell:       sh,
+		Filter:      filter,
+		BillRows:    presentBillRows(bills, sc.SelfID, sc.Household.Currency),
+		MonthGroups: groupBillsByMonth(bills, sc.SelfID, sc.Household.Currency),
 	}
 	s.render(w, http.StatusOK, "app", "bills", sh, v)
 }
@@ -184,6 +185,7 @@ func (s *Server) splitFields(w http.ResponseWriter, r *http.Request) {
 		Form:     form,
 		Currency: sc.Household.Currency,
 		Fields:   map[string]string{},
+		OOB:      true,
 	})
 }
 

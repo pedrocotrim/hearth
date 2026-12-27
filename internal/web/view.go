@@ -56,7 +56,11 @@ type OnboardingView struct {
 type DashboardView struct {
 	Shell
 	YouOwe         string
+	YouOweCents    int64
 	OwedToYou      string
+	OwedToYouCents int64
+	OweCount       int
+	OwedCount      int
 	AttentionCount int
 	BalanceLines   []BalanceLine
 	Attention      []BillRow
@@ -67,12 +71,21 @@ type DashboardView struct {
 	Chart          string
 	ChartJSON      string
 	Latest         []BillRow
+	Recent         []BillRow
+}
+
+type BillMonthGroup struct {
+	Label string
+	Count int
+	Total string
+	Rows  []BillRow
 }
 
 type BillsView struct {
 	Shell
-	Filter   string
-	BillRows []BillRow
+	Filter      string
+	BillRows    []BillRow
+	MonthGroups []BillMonthGroup
 }
 
 type SplitFieldsView struct {
@@ -80,6 +93,7 @@ type SplitFieldsView struct {
 	Form     BillForm
 	Currency string
 	Fields   map[string]string
+	OOB      bool
 }
 
 type BillFormView struct {
@@ -88,6 +102,7 @@ type BillFormView struct {
 	People    []Person
 	Form      BillForm
 	Fields    map[string]string
+	OOB       bool
 }
 
 type BillShowView struct {
@@ -137,10 +152,11 @@ type Choice struct {
 }
 
 type BalanceLine struct {
-	Text     string
-	Amount   string
-	Yours    bool
-	Itemized []ItemizedDebtLine
+	Text         string
+	Amount       string
+	FromInitials string
+	Yours        bool
+	Itemized     []ItemizedDebtLine
 }
 
 type ItemizedDebtLine struct {
@@ -152,6 +168,7 @@ type BillRow struct {
 	ID          string
 	Utility     string
 	Category    string
+	CategoryKey string
 	Period      string
 	Due         string
 	DueClass    string
@@ -224,34 +241,40 @@ type SharePreview struct {
 }
 
 type BillDetail struct {
-	ID            string
-	Utility       string
-	Provider      string
-	Category      string
-	Period        string
-	Due           string
-	DueClass      string
-	Amount        string
-	Status        string
-	StatusLabel   string
-	Payer         string
-	AwaitingPayer bool
-	InvoiceRef    string
-	Notes         string
-	SplitLabel    string
-	Recorded      string
-	Cancelled     bool
-	CancelledOn   string
-	CanDelete     bool
-	CanCancel     bool
-	CanRestore    bool
-	ShowWeights   bool
-	Shares        []ShareRow
+	ID              string
+	Utility         string
+	Provider        string
+	Category        string
+	CategoryKey     string
+	Period          string
+	Due             string
+	DueClass        string
+	Amount          string
+	Status          string
+	StatusLabel     string
+	Payer           string
+	AwaitingPayer   bool
+	InvoiceRef      string
+	Notes           string
+	SplitLabel      string
+	Recorded        string
+	Cancelled       bool
+	CancelledOn     string
+	CanDelete       bool
+	CanCancel       bool
+	CanRestore      bool
+	ShowWeights     bool
+	TotalShares     int
+	SettledShares   int
+	SettledPct      int
+	RemainingAmount string
+	Shares          []ShareRow
 }
 
 type ShareRow struct {
 	UserID   string
 	Name     string
+	Initials string
 	Amount   string
 	Paid     string
 	Left     string

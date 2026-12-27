@@ -2,7 +2,7 @@
 <form method="post" action="/households" class="stack">
   <input type="hidden" name="_csrf" value="{{.CSRF}}">
   {{if .HasHousehold}}<input type="hidden" name="from" value="members">{{end}}
-  <label>Household name<input name="name" required maxlength="80" value="{{.DraftName}}"></label>
+  <label>Household name<input name="name" required maxlength="80" value="{{.DraftName}}" placeholder="e.g. Oak Street Apt"></label>
   <label>Currency
     <select name="currency">
       {{range .Currencies}}
@@ -15,10 +15,16 @@
 {{end}}
 
 {{define "onboarding"}}
-<h1>Start a household</h1>
-<p class="lede">A household is the group of people who share the electric bill, the water bill, and the rest.</p>
+<header class="page-head">
+  <div>
+    <h1>Start a household</h1>
+    <p class="lede">A household is the group of people who share the electric bill, water bill, and the rest.</p>
+  </div>
+</header>
 {{template "alert" .}}
-{{template "household-form" .}}
+<section class="panel" style="max-width:480px">
+  {{template "household-form" .}}
+</section>
 {{end}}
 
 {{define "dashboard"}}
@@ -27,7 +33,14 @@
     <h1>{{.HouseholdName}}</h1>
     <p class="lede">Who has paid, and who still owes.</p>
   </div>
-  {{if .HasUtilities}}<a class="btn primary" href="/bills/new">Record a bill</a>{{else}}<a class="btn primary" href="/utilities">Add a utility</a>{{end}}
+  {{if .HasUtilities}}
+  <a class="btn primary" href="/bills/new">
+    <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    <span>Record a bill</span>
+  </a>
+  {{else}}
+  <a class="btn primary" href="/utilities">Add a utility</a>
+  {{end}}
 </header>
 {{template "alert" .}}
 {{if .ShowSetup}}
@@ -35,24 +48,46 @@
   <h2>Set up the ledger</h2>
   <ol class="steps">
     <li class="done">Household created</li>
-    <li><a href="/members">Invite the people who share these bills</a> <span class="muted">{{.MemberCount}} so far</span></li>
+    <li><a href="/members">Invite the people who share these bills</a> <span class="muted">({{.MemberCount}} so far)</span></li>
     <li><a href="/utilities">Add each utility you split</a></li>
     <li>{{if .HasUtilities}}<a href="/bills/new">Record the first bill</a>{{else}}<span class="muted">Record a bill after a utility exists</span>{{end}}</li>
   </ol>
 </section>
 {{else}}
 <section class="stats">
-  <article><span>You owe</span><strong>{{.YouOwe}}</strong></article>
-  <article><span>Owed to you</span><strong>{{.OwedToYou}}</strong></article>
-  <article><span>Bills in progress</span><strong>{{.AttentionCount}}</strong></article>
+  <article class="stat-card {{if gt .YouOweCents 0}}is-owe{{end}}">
+    <span class="stat-label">You owe</span>
+    <strong class="stat-value">{{.YouOwe}}</strong>
+    <span class="stat-sub">{{if gt .YouOweCents 0}}Across {{.OweCount}} open share{{if ne .OweCount 1}}s{{end}}{{else}}All caught up{{end}}</span>
+  </article>
+  <article class="stat-card {{if gt .OwedToYouCents 0}}is-owed{{end}}">
+    <span class="stat-label">Owed to you</span>
+    <strong class="stat-value">{{.OwedToYou}}</strong>
+    <span class="stat-sub">{{if gt .OwedToYouCents 0}}Across {{.OwedCount}} open share{{if ne .OwedCount 1}}s{{end}}{{else}}Nothing pending{{end}}</span>
+  </article>
+  <article class="stat-card">
+    <span class="stat-label">Bills in progress</span>
+    <strong class="stat-value">{{.AttentionCount}}</strong>
+    <span class="stat-sub">{{if gt .AttentionCount 0}}Unpaid or settling{{else}}Every bill settled{{end}}</span>
+  </article>
 </section>
+
 <section class="panel">
-  <h2>Who owes whom</h2>
+  <div class="section-head">
+    <h2>Who owes whom</h2>
+    <span class="fine">Netted across open bills</span>
+  </div>
   {{if .BalanceLines}}
   <ul class="balances">
     {{range .BalanceLines}}
     <li class="{{if .Yours}}yours{{end}}">
-      <div class="balance-total"><span>{{.Text}}</span><strong>{{.Amount}}</strong></div>
+      <div class="balance-total">
+        <span class="balance-who">
+          <span class="avatar sm" aria-hidden="true">{{.FromInitials}}</span>
+          <span>{{.Text}}</span>
+        </span>
+        <strong>{{.Amount}}</strong>
+      </div>
       {{if .Itemized}}
       <ul class="balance-items">
         {{range .Itemized}}<li><span>{{.Text}}</span><strong>{{.Amount}}</strong></li>{{end}}
@@ -61,24 +96,31 @@
     </li>
     {{end}}
   </ul>
-  <p class="fine">Balances are netted across bills between each pair. The person who paid the provider is the one owed.</p>
   {{else}}
-  <p>Everyone is square.</p>
+  <p class="muted">Everyone is square.</p>
   {{end}}
 </section>
+
 {{if .Attention}}
-<section class="panel">
-  <div class="section-head"><h2>Needs attention</h2><a href="/bills">All bills</a></div>
+<section class="stack">
+  <div class="section-head">
+    <h2>Needs attention</h2>
+    <a class="btn tiny" href="/bills">All bills</a>
+  </div>
   {{template "bill-table" .Attention}}
 </section>
 {{else if .SettledUp}}
 <p class="fine">Every recorded bill is settled.</p>
 {{end}}
+
 {{if .ChartJSON}}
 <section class="panel stack">
   <div class="section-head">
-    <h2>Spending</h2>
-    <div class="filters" role="tablist">
+    <div>
+      <h2>Spending</h2>
+      <p class="fine">Counted in the month each period starts (up to 24 months).</p>
+    </div>
+    <div class="segmented" role="tablist">
       <a class="{{if eq .Chart "household"}}on{{end}}" href="/?chart=household">Household</a>
       <a class="{{if eq .Chart "people"}}on{{end}}" href="/?chart=people">Each person</a>
       <a class="{{if eq .Chart "both"}}on{{end}}" href="/?chart=both">Both</a>
@@ -87,13 +129,16 @@
   <div class="spending-chart-wrap">
     <canvas class="spending-chart" data-chart="{{.ChartJSON}}" aria-label="Spending by month"></canvas>
   </div>
-  <p class="fine">Each bill is counted in the month it starts. Household is the bill total. Each person is their share. Up to 24 months are shown.</p>
 </section>
 {{end}}
-{{if .Latest}}
-<section class="panel">
-  <div class="section-head"><h2>Latest bills</h2><a href="/bills">All bills</a></div>
-  {{template "bill-table" .Latest}}
+
+{{if .Recent}}
+<section class="stack">
+  <div class="section-head">
+    <h2>Recently settled</h2>
+    <a class="btn tiny" href="/bills">All bills</a>
+  </div>
+  {{template "bill-table" .Recent}}
 </section>
 {{end}}
 {{end}}
@@ -103,17 +148,32 @@
 <div class="table-wrap">
   <table>
     <thead>
-      <tr><th>Bill</th><th>Period</th><th>Due</th><th>Total</th><th>Status</th><th>Your part</th></tr>
+      <tr>
+        <th>Bill</th>
+        <th>Period</th>
+        <th>Due</th>
+        <th class="num">Total</th>
+        <th>Status</th>
+        <th>Your part</th>
+      </tr>
     </thead>
     <tbody>
       {{range .}}
-      <tr>
-        <td><a href="/bills/{{.ID}}">{{.Utility}}</a><span class="muted block">{{.Category}}</span></td>
-        <td>{{.Period}}</td>
-        <td class="{{.DueClass}}">{{.Due}}{{if eq .DueClass "overdue"}} · past due{{end}}</td>
-        <td class="num">{{.Amount}}</td>
+      <tr data-row-href="/bills/{{.ID}}" data-bill-search-text="{{.Utility}} {{.Category}} {{.Payer}} {{.Period}}">
+        <td>
+          <div class="bill-cell">
+            {{template "cat-icon" .CategoryKey}}
+            <span>
+              <a href="/bills/{{.ID}}">{{.Utility}}</a>
+              <span class="muted block">{{.Category}}</span>
+            </span>
+          </div>
+        </td>
+        <td class="num">{{.Period}}</td>
+        <td class="num {{.DueClass}}">{{.Due}}{{if eq .DueClass "overdue"}} · past due{{end}}</td>
+        <td class="num"><strong>{{.Amount}}</strong></td>
         <td><span class="status {{.Status}}">{{.StatusLabel}}</span></td>
-        <td>{{.Yours}}</td>
+        <td class="num">{{.Yours}}</td>
       </tr>
       {{end}}
     </tbody>

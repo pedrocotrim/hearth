@@ -139,6 +139,7 @@ func presentBillRow(b store.Bill, selfID, currency string) BillRow {
 		ID:          b.ID,
 		Utility:     b.UtilityName,
 		Category:    categoryLabel(b.Category),
+		CategoryKey: b.Category,
 		Period:      formatPeriod(b.PeriodStart, b.PeriodEnd),
 		Due:         b.DueDate.Format("Jan 2, 2006"),
 		DueClass:    dueClass(b.DueDate, status),
@@ -148,6 +149,44 @@ func presentBillRow(b store.Bill, selfID, currency string) BillRow {
 		Payer:       payer,
 		Yours:       yourShare(b, selfID, currency),
 	}
+}
+
+func groupBillsByMonth(bills []store.Bill, selfID, currency string) []BillMonthGroup {
+	type bucket struct {
+		key   string
+		label string
+		total int64
+		count int
+		rows  []BillRow
+	}
+	byKey := map[string]*bucket{}
+	var keys []string
+	for _, b := range bills {
+		k := b.PeriodStart.Format("2006-01")
+		slot := byKey[k]
+		if slot == nil {
+			slot = &bucket{key: k, label: b.PeriodStart.Format("January 2006")}
+			byKey[k] = slot
+			keys = append(keys, k)
+		}
+		if !b.Cancelled() {
+			slot.total += b.AmountCents
+		}
+		slot.count++
+		slot.rows = append(slot.rows, presentBillRow(b, selfID, currency))
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(keys)))
+	out := make([]BillMonthGroup, 0, len(keys))
+	for _, k := range keys {
+		slot := byKey[k]
+		out = append(out, BillMonthGroup{
+			Label: slot.label,
+			Count: slot.count,
+			Total: money.Format(slot.total, currency),
+			Rows:  slot.rows,
+		})
+	}
+	return out
 }
 
 func presentBill(b store.Bill, selfID, currency string, canDelete, canCancel, canRestore, canManageShares bool) BillDetail {
@@ -167,6 +206,7 @@ func presentBill(b store.Bill, selfID, currency string, canDelete, canCancel, ca
 		Utility:       b.UtilityName,
 		Provider:      b.Provider,
 		Category:      categoryLabel(b.Category),
+		CategoryKey:   b.Category,
 		Period:        formatPeriod(b.PeriodStart, b.PeriodEnd),
 		Due:           b.DueDate.Format("Jan 2, 2006"),
 		DueClass:      dueClass(b.DueDate, status),
@@ -185,9 +225,17 @@ func presentBill(b store.Bill, selfID, currency string, canDelete, canCancel, ca
 		CanCancel:     canCancel,
 		CanRestore:    canRestore,
 		ShowWeights:   b.SplitMethod == "weights",
+		TotalShares:   len(b.Shares),
 	}
+	var settledCount int
+	var remaining int64
 	for _, sh := range b.Shares {
 		covered := !cancelled && !awaiting && sh.ParticipantID == b.PaidByParticipantID
+		if covered || sh.Paid {
+			settledCount++
+		} else if !cancelled {
+			remaining += sh.AmountCents
+		}
 		paidLabel := "Not paid"
 		leftLabel := "Not paid"
 		switch {
@@ -205,6 +253,7 @@ func presentBill(b store.Bill, selfID, currency string, canDelete, canCancel, ca
 		detail.Shares = append(detail.Shares, ShareRow{
 			UserID:   sh.ParticipantID,
 			Name:     sh.Name,
+			Initials: initials(sh.Name),
 			Amount:   money.Format(sh.AmountCents, currency),
 			Paid:     paidLabel,
 			Left:     leftLabel,
@@ -214,6 +263,11 @@ func presentBill(b store.Bill, selfID, currency string, canDelete, canCancel, ca
 			CanClear: canToggle && sh.Paid,
 		})
 	}
+	detail.SettledShares = settledCount
+	if detail.TotalShares > 0 {
+		detail.SettledPct = (settledCount * 100) / detail.TotalShares
+	}
+	detail.RemainingAmount = money.Format(remaining, currency)
 	return detail
 }
 
@@ -258,10 +312,11 @@ func buildBalances(selfID, currency string, bills []store.Bill) ([]BalanceLine, 
 			to = "Someone"
 		}
 		lines = append(lines, BalanceLine{
-			Text:     from + " owes " + to,
-			Amount:   money.Format(d.Cents, currency),
-			Yours:    d.FromID == selfID || d.ToID == selfID,
-			Itemized: itemized[debtPair{fromID: d.FromID, toID: d.ToID}],
+			Text:         from + " owes " + to,
+			Amount:       money.Format(d.Cents, currency),
+			FromInitials: initials(from),
+			Yours:        d.FromID == selfID || d.ToID == selfID,
+			Itemized:     itemized[debtPair{fromID: d.FromID, toID: d.ToID}],
 		})
 	}
 	return lines, youOwe, owedToYou

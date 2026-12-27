@@ -38,11 +38,25 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	lines, youOwe, owed := buildBalances(sc.SelfID, sc.Household.Currency, bills)
 	v.BalanceLines = lines
 	v.YouOwe = money.Format(youOwe, sc.Household.Currency)
+	v.YouOweCents = youOwe
 	v.OwedToYou = money.Format(owed, sc.Household.Currency)
+	v.OwedToYouCents = owed
+	for _, b := range bills {
+		for _, d := range b.Debts() {
+			if d.FromID == sc.SelfID {
+				v.OweCount++
+			}
+			if d.ToID == sc.SelfID {
+				v.OwedCount++
+			}
+		}
+	}
 	var attention []store.Bill
+	attentionIDs := map[string]bool{}
 	for _, bill := range bills {
 		if bill.Status() != billing.StatusSettled && bill.Status() != billing.StatusCancelled {
 			attention = append(attention, bill)
+			attentionIDs[bill.ID] = true
 		}
 	}
 	v.Attention = presentBillRows(attention, sc.SelfID, sc.Household.Currency)
@@ -62,6 +76,13 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 			latest = latest[:8]
 		}
 		v.Latest = presentBillRows(latest, sc.SelfID, sc.Household.Currency)
+		var recent []store.Bill
+		for _, b := range latest {
+			if !attentionIDs[b.ID] {
+				recent = append(recent, b)
+			}
+		}
+		v.Recent = presentBillRows(recent, sc.SelfID, sc.Household.Currency)
 	}
 	s.render(w, http.StatusOK, "app", "dashboard", v.Shell, v)
 }
