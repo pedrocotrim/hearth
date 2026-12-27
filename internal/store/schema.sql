@@ -61,6 +61,12 @@ CREATE TABLE IF NOT EXISTS utility_exemptions (
     PRIMARY KEY (utility_id, participant_id)
 );
 
+CREATE TABLE IF NOT EXISTS recurring_skips (
+    utility_id TEXT NOT NULL REFERENCES utilities(id) ON DELETE CASCADE,
+    period_start TEXT NOT NULL,
+    PRIMARY KEY (utility_id, period_start)
+);
+
 CREATE TABLE IF NOT EXISTS bills (
     id TEXT PRIMARY KEY,
     household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,

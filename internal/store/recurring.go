@@ -48,8 +48,9 @@ func (s *Store) repeatUtility(ctx context.Context, householdID, utilityID string
 	if err != nil || latest.ID == "" {
 		return err
 	}
+	curStart, curEnd, curDue := latest.PeriodStart, latest.PeriodEnd, latest.DueDate
 	for step := 0; step < 24; step++ {
-		start, end, due := addBillMonth(latest.PeriodStart, latest.PeriodEnd, latest.DueDate)
+		start, end, due := addBillMonth(curStart, curEnd, curDue)
 		if calendarDate(start) > calendarDate(today) {
 			return nil
 		}
@@ -59,6 +60,15 @@ func (s *Store) repeatUtility(ctx context.Context, householdID, utilityID string
 		}
 		if found {
 			latest = existing
+			curStart, curEnd, curDue = existing.PeriodStart, existing.PeriodEnd, existing.DueDate
+			continue
+		}
+		skipped, err := s.isRecurringSkipped(ctx, utilityID, start)
+		if err != nil {
+			return err
+		}
+		if skipped {
+			curStart, curEnd, curDue = start, end, due
 			continue
 		}
 		for _, sh := range latest.Shares {
@@ -93,8 +103,19 @@ func (s *Store) repeatUtility(ctx context.Context, householdID, utilityID string
 		if err != nil {
 			return err
 		}
+		curStart, curEnd, curDue = latest.PeriodStart, latest.PeriodEnd, latest.DueDate
 	}
 	return nil
+}
+
+func (s *Store) isRecurringSkipped(ctx context.Context, utilityID string, start time.Time) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM recurring_skips WHERE utility_id = ? AND period_start = ?`,
+		utilityID, fmtDate(start)).Scan(&n)
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 func (s *Store) latestBill(ctx context.Context, householdID, utilityID string) (Bill, error) {

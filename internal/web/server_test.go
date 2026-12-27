@@ -549,6 +549,88 @@ func TestProviderPaymentAndMonthlyRepeatHTTP(t *testing.T) {
 	}
 }
 
+func TestDeleteBillOnRepeatingUtilityStaysDeleted(t *testing.T) {
+	ts, st := newServer(t)
+	ana := newBrowser(t, ts.URL)
+	ana.register("Ana", "ana@example.com")
+	_, page := ana.followPath("/")
+	ana.submit("/households", url.Values{
+		"_csrf":    {csrf(t, page)},
+		"name":     {"Home"},
+		"currency": {"USD"},
+	}, "Household created.")
+
+	ctx := context.Background()
+	owner, err := st.UserByEmail(ctx, "ana@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	homes, err := st.ListHouseholds(ctx, owner.ID)
+	if err != nil || len(homes) != 1 {
+		t.Fatal(err, len(homes))
+	}
+	members, err := st.Members(ctx, homes[0].ID)
+	if err != nil || len(members) != 1 {
+		t.Fatal(err, len(members))
+	}
+	util, err := st.CreateUtility(ctx, homes[0].ID, "IPTU 706", "", "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetRepeats(ctx, homes[0].ID, util.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	start := time.Date(now.Year(), now.Month()-2, 1, 0, 0, 0, 0, time.Local)
+	end := start.AddDate(0, 1, -1)
+	if _, err := st.CreateBill(ctx, store.NewBill{
+		HouseholdID: homes[0].ID,
+		UtilityID:   util.ID,
+		PeriodStart: start,
+		PeriodEnd:   end,
+		DueDate:     end.AddDate(0, 0, 10),
+		AmountCents: 72330,
+		SplitMethod: "equal",
+		CreatedBy:   owner.ID,
+		Shares:      []store.NewShare{{ParticipantID: members[0].ParticipantID, AmountCents: 72330}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ana.followPath("/bills")
+	bills, err := st.Bills(ctx, homes[0].ID)
+	if err != nil || len(bills) < 3 {
+		t.Fatalf("expected at least 3 bills, got %d (%v)", len(bills), err)
+	}
+	beforeCount := len(bills)
+	target := bills[0]
+	for _, b := range bills {
+		if b.PeriodStart.After(target.PeriodStart) {
+			target = b
+		}
+	}
+
+	_, billPage := ana.followPath("/bills/" + target.ID)
+	wantForm := `<form method="post" action="/bills/` + target.ID + `/delete" hx-confirm="Delete this bill? This cannot be undone.">`
+	if !strings.Contains(billPage, wantForm) {
+		t.Fatalf("delete form missing hx-confirm on form element:\n%s", billPage)
+	}
+
+	ana.submit("/bills/"+target.ID+"/delete", url.Values{
+		"_csrf": {csrf(t, billPage)},
+	}, "Bill deleted.")
+
+	afterBills, err := st.Bills(ctx, homes[0].ID)
+	if err != nil || len(afterBills) != beforeCount-1 {
+		t.Fatalf("expected %d bills after delete and redirect to /bills, got %d (%v)", beforeCount-1, len(afterBills), err)
+	}
+	ana.followPath("/")
+	afterDashboard, err := st.Bills(ctx, homes[0].ID)
+	if err != nil || len(afterDashboard) != beforeCount-1 {
+		t.Fatalf("expected %d bills after visiting /, got %d (%v)", beforeCount-1, len(afterDashboard), err)
+	}
+}
+
 type browser struct {
 	t      *testing.T
 	base   string

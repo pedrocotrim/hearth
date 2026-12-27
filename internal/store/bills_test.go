@@ -336,6 +336,107 @@ func TestAddBillMonthSnapsMonthEnd(t *testing.T) {
 	}
 }
 
+func TestDeleteBillNotRecreatedByEnsureRecurring(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+	ana, home, anaPart := testHousehold(t, st)
+	util := testUtility(t, st, home)
+	if err := st.SetRepeats(ctx, home, util, true); err != nil {
+		t.Fatal(err)
+	}
+	_, err := st.CreateBill(ctx, NewBill{
+		HouseholdID: home,
+		UtilityID:   util,
+		PeriodStart: date(2026, 1, 1),
+		PeriodEnd:   date(2026, 1, 31),
+		DueDate:     date(2026, 2, 10),
+		AmountCents: 10000,
+		SplitMethod: "equal",
+		CreatedBy:   ana,
+		Shares:      []NewShare{{ParticipantID: anaPart, AmountCents: 10000}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnsureRecurring(ctx, home, date(2026, 3, 15)); err != nil {
+		t.Fatal(err)
+	}
+	bills, err := st.Bills(ctx, home)
+	if err != nil || len(bills) != 3 {
+		t.Fatalf("expected 3 bills, got %d (%v)", len(bills), err)
+	}
+	var marID string
+	for _, b := range bills {
+		if b.PeriodStart.Format("2006-01-02") == "2026-03-01" {
+			marID = b.ID
+		}
+	}
+	if marID == "" {
+		t.Fatal("missing 2026-03-01 bill")
+	}
+	if err := st.DeleteBill(ctx, home, marID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnsureRecurring(ctx, home, date(2026, 3, 15)); err != nil {
+		t.Fatal(err)
+	}
+	afterDelete, err := st.Bills(ctx, home)
+	if err != nil || len(afterDelete) != 2 {
+		t.Fatalf("deleted bill was recreated: got %d bills (%v)", len(afterDelete), err)
+	}
+	for _, b := range afterDelete {
+		if b.PeriodStart.Format("2006-01-02") == "2026-03-01" {
+			t.Fatal("2026-03-01 bill should stay deleted")
+		}
+	}
+	if err := st.EnsureRecurring(ctx, home, date(2026, 4, 15)); err != nil {
+		t.Fatal(err)
+	}
+	afterApr, err := st.Bills(ctx, home)
+	if err != nil || len(afterApr) != 3 {
+		t.Fatalf("expected 3 bills (Jan, Feb, Apr), got %d (%v)", len(afterApr), err)
+	}
+	starts := map[string]bool{}
+	for _, b := range afterApr {
+		starts[b.PeriodStart.Format("2006-01-02")] = true
+	}
+	if !starts["2026-01-01"] || !starts["2026-02-01"] || starts["2026-03-01"] || !starts["2026-04-01"] {
+		t.Fatalf("unexpected periods: %+v", starts)
+	}
+	manualMarID, err := st.CreateBill(ctx, NewBill{
+		HouseholdID: home,
+		UtilityID:   util,
+		PeriodStart: date(2026, 3, 1),
+		PeriodEnd:   date(2026, 3, 31),
+		DueDate:     date(2026, 4, 10),
+		AmountCents: 10000,
+		SplitMethod: "equal",
+		CreatedBy:   ana,
+		Shares:      []NewShare{{ParticipantID: anaPart, AmountCents: 10000}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skipped, err := st.isRecurringSkipped(ctx, util, date(2026, 3, 1)); err != nil || skipped {
+		t.Fatalf("manual recreate should clear skip: skipped=%v err=%v", skipped, err)
+	}
+	if err := st.DeleteBill(ctx, home, manualMarID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnsureRecurring(ctx, home, date(2026, 4, 15)); err != nil {
+		t.Fatal(err)
+	}
+	finalBills, err := st.Bills(ctx, home)
+	if err != nil || len(finalBills) != 3 {
+		t.Fatalf("expected 3 bills after deleting manual Mar bill, got %d (%v)", len(finalBills), err)
+	}
+	for _, b := range finalBills {
+		if b.PeriodStart.Format("2006-01-02") == "2026-03-01" {
+			t.Fatal("2026-03-01 bill should stay deleted after second delete")
+		}
+	}
+}
+
 func testHousehold(t *testing.T, st *Store) (userID, householdID, participantID string) {
 	t.Helper()
 	ctx := context.Background()

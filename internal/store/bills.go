@@ -182,6 +182,10 @@ func (s *Store) CreateBill(ctx context.Context, in NewBill) (string, error) {
 				return err
 			}
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM recurring_skips WHERE utility_id = ? AND period_start = ?`,
+			in.UtilityID, fmtDate(in.PeriodStart)); err != nil {
+			return err
+		}
 		return nil
 	})
 	if err != nil {
@@ -337,12 +341,17 @@ func (s *Store) DeleteBill(ctx context.Context, householdID, billID string) erro
 		if len(bills) == 0 {
 			return ErrNotFound
 		}
-		for _, sh := range bills[0].Shares {
+		bill := bills[0]
+		for _, sh := range bill.Shares {
 			if sh.PaidCents > 0 {
 				return ErrHasPayments
 			}
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM bills WHERE id = ? AND household_id = ?`, billID, householdID)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM bills WHERE id = ? AND household_id = ?`, billID, householdID); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO recurring_skips (utility_id, period_start) VALUES (?, ?)`,
+			bill.UtilityID, fmtDate(bill.PeriodStart))
 		return err
 	})
 }

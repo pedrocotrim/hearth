@@ -78,43 +78,58 @@ func (s *Store) migrate(ctx context.Context) error {
 	)`); err != nil {
 		return err
 	}
-	var v1, v2, v3, v4 int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 1`).Scan(&v1); err != nil {
+	var version int
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&version); err != nil {
 		return err
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 2`).Scan(&v2); err != nil {
-		return err
-	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 3`).Scan(&v3); err != nil {
-		return err
-	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 4`).Scan(&v4); err != nil {
-		return err
-	}
-	if v4 > 0 {
+	if version >= 5 {
 		return nil
 	}
-	if v1 == 0 && v2 == 0 && v3 == 0 {
+	if version == 0 {
 		if err := execScript(ctx, s.db, schemaSQL); err != nil {
 			return err
 		}
-	} else {
-		if v1 > 0 && v2 == 0 {
-			if err := s.migrateV2(ctx); err != nil {
-				return err
-			}
-		}
-		if v3 == 0 {
-			if err := s.migrateV3(ctx); err != nil {
-				return err
-			}
-		}
-		if err := s.migrateV4(ctx); err != nil {
+		_, err := s.db.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (5, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
+		return err
+	}
+	if version < 2 {
+		if err := s.migrateV2(ctx); err != nil {
 			return err
 		}
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (4, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
-	return err
+	if version < 3 {
+		if err := s.migrateV3(ctx); err != nil {
+			return err
+		}
+	}
+	if version < 4 {
+		if err := s.migrateV4(ctx); err != nil {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (4, ?)`, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
+	}
+	if version < 5 {
+		if err := s.migrateV5(ctx); err != nil {
+			return err
+		}
+		_, err := s.db.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (5, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
+		return err
+	}
+	return nil
+}
+
+func (s *Store) migrateV5(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS recurring_skips (
+		utility_id TEXT NOT NULL REFERENCES utilities(id) ON DELETE CASCADE,
+		period_start TEXT NOT NULL,
+		PRIMARY KEY (utility_id, period_start)
+	)`)
+	if err != nil {
+		return fmt.Errorf("migrate v5: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) migrateV4(ctx context.Context) error {

@@ -546,9 +546,9 @@
   </table>
 </div>
 {{if .Bill.CanDelete}}
-<form method="post" action="/bills/{{.Bill.ID}}/delete">
+<form method="post" action="/bills/{{.Bill.ID}}/delete" hx-confirm="Delete this bill? This cannot be undone.">
   <input type="hidden" name="_csrf" value="{{.CSRF}}">
-  <button class="btn danger" type="submit" hx-confirm="Delete this bill? This cannot be undone.">Delete bill</button>
+  <button class="btn danger" type="submit">Delete bill</button>
 </form>
 {{end}}
 {{end}}
