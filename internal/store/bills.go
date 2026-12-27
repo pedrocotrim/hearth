@@ -123,6 +123,30 @@ func (s *Store) ExemptionSet(ctx context.Context, householdID, utilityID string)
 	return out, rows.Err()
 }
 
+func (s *Store) AllExemptionSets(ctx context.Context, householdID string) (map[string]map[string]struct{}, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT e.utility_id, e.participant_id
+		FROM utility_exemptions e
+		JOIN utilities u ON u.id = e.utility_id
+		WHERE u.household_id = ?`, householdID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]map[string]struct{}{}
+	for rows.Next() {
+		var utilityID, participantID string
+		if err := rows.Scan(&utilityID, &participantID); err != nil {
+			return nil, err
+		}
+		if out[utilityID] == nil {
+			out[utilityID] = map[string]struct{}{}
+		}
+		out[utilityID][participantID] = struct{}{}
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) CreateBill(ctx context.Context, in NewBill) (string, error) {
 	if err := validateShares(in); err != nil {
 		return "", err
@@ -191,6 +215,7 @@ func (s *Store) CreateBill(ctx context.Context, in NewBill) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	s.invalidateRecurring(in.HouseholdID)
 	return id, nil
 }
 
@@ -198,7 +223,7 @@ func (s *Store) UpdateBill(ctx context.Context, householdID, billID string, in N
 	if err := validateShares(in); err != nil {
 		return err
 	}
-	return s.withTx(ctx, func(tx *sql.Tx) error {
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
 		bills, err := s.queryBills(ctx, tx, `WHERE b.household_id = ? AND b.id = ?`, householdID, billID)
 		if err != nil {
 			return err
@@ -218,7 +243,17 @@ func (s *Store) UpdateBill(ctx context.Context, householdID, billID string, in N
 		if err != nil {
 			return err
 		}
+		existingParticipants := map[string]bool{}
+		for _, sh := range bill.Shares {
+			existingParticipants[sh.ParticipantID] = true
+		}
+		if bill.PaidByParticipantID != "" {
+			existingParticipants[bill.PaidByParticipantID] = true
+		}
 		for _, sh := range in.Shares {
+			if existingParticipants[sh.ParticipantID] {
+				continue
+			}
 			ok, err := activeParticipant(ctx, tx, householdID, sh.ParticipantID)
 			if err != nil {
 				return err
@@ -227,7 +262,7 @@ func (s *Store) UpdateBill(ctx context.Context, householdID, billID string, in N
 				return ErrInvalid
 			}
 		}
-		if in.PaidByParticipantID != "" {
+		if in.PaidByParticipantID != "" && !existingParticipants[in.PaidByParticipantID] {
 			ok, err := activeParticipant(ctx, tx, householdID, in.PaidByParticipantID)
 			if err != nil {
 				return err
@@ -290,6 +325,10 @@ func (s *Store) UpdateBill(ctx context.Context, householdID, billID string, in N
 		}
 		return nil
 	})
+	if err == nil {
+		s.invalidateRecurring(householdID)
+	}
+	return err
 }
 
 func validateShares(in NewBill) error {
@@ -336,7 +375,7 @@ func (s *Store) Bill(ctx context.Context, householdID, billID string) (Bill, err
 }
 
 func (s *Store) DeleteBill(ctx context.Context, householdID, billID string) error {
-	return s.withTx(ctx, func(tx *sql.Tx) error {
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
 		bills, err := s.queryBills(ctx, tx, `WHERE b.household_id = ? AND b.id = ?`, householdID, billID)
 		if err != nil {
 			return err
@@ -360,10 +399,14 @@ func (s *Store) DeleteBill(ctx context.Context, householdID, billID string) erro
 			bill.UtilityID, fmtDate(bill.PeriodStart))
 		return err
 	})
+	if err == nil {
+		s.invalidateRecurring(householdID)
+	}
+	return err
 }
 
 func (s *Store) CancelBill(ctx context.Context, householdID, billID string) error {
-	return s.withTx(ctx, func(tx *sql.Tx) error {
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
 		bills, err := s.queryBills(ctx, tx, `WHERE b.household_id = ? AND b.id = ?`, householdID, billID)
 		if err != nil {
 			return err
@@ -391,6 +434,10 @@ func (s *Store) CancelBill(ctx context.Context, householdID, billID string) erro
 			fmtTS(time.Now().UTC()), billID, householdID)
 		return err
 	})
+	if err == nil {
+		s.invalidateRecurring(householdID)
+	}
+	return err
 }
 
 func (s *Store) RestoreBill(ctx context.Context, householdID, billID string) error {
@@ -405,6 +452,7 @@ func (s *Store) RestoreBill(ctx context.Context, householdID, billID string) err
 	if n == 0 {
 		return ErrNotFound
 	}
+	s.invalidateRecurring(householdID)
 	return nil
 }
 

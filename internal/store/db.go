@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"hearth/internal/token"
@@ -20,7 +21,9 @@ import (
 var schemaSQL string
 
 type Store struct {
-	db *sql.DB
+	db               *sql.DB
+	recurringMu      sync.Mutex
+	lastRecurringDay map[string]string
 }
 
 type querier interface {
@@ -55,7 +58,7 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, errors.New("sqlite foreign keys are disabled")
 	}
-	s := &Store{db: db}
+	s := &Store{db: db, lastRecurringDay: map[string]string{}}
 	if err := s.migrate(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -90,11 +93,13 @@ func (s *Store) migrate(ctx context.Context) error {
 		return nil
 	}
 	if version == 0 {
-		if err := execScript(ctx, s.db, schemaSQL); err != nil {
+		return s.withTx(ctx, func(tx *sql.Tx) error {
+			if err := execScriptTx(ctx, tx, schemaSQL); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (6, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
 			return err
-		}
-		_, err := s.db.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (6, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
-		return err
+		})
 	}
 	if version < 2 {
 		if err := s.migrateV2(ctx); err != nil {
@@ -102,46 +107,62 @@ func (s *Store) migrate(ctx context.Context) error {
 		}
 	}
 	if version < 3 {
-		if err := s.migrateV3(ctx); err != nil {
+		if err := s.withTx(ctx, func(tx *sql.Tx) error {
+			if err := migrateV3Tx(ctx, tx); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (3, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
+			return err
+		}); err != nil {
 			return err
 		}
 	}
 	if version < 4 {
-		if err := s.migrateV4(ctx); err != nil {
+		if err := s.withTx(ctx, func(tx *sql.Tx) error {
+			if err := migrateV4Tx(ctx, tx); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (4, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
 			return err
-		}
-		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (4, ?)`, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		}); err != nil {
 			return err
 		}
 	}
 	if version < 5 {
-		if err := s.migrateV5(ctx); err != nil {
+		if err := s.withTx(ctx, func(tx *sql.Tx) error {
+			if err := migrateV5Tx(ctx, tx); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (5, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
 			return err
-		}
-		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (5, ?)`, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		}); err != nil {
 			return err
 		}
 	}
 	if version < 6 {
-		if err := s.migrateV6(ctx); err != nil {
+		if err := s.withTx(ctx, func(tx *sql.Tx) error {
+			if err := migrateV6Tx(ctx, tx); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (6, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
+			return err
+		}); err != nil {
 			return err
 		}
-		_, err := s.db.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (6, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
-		return err
 	}
 	return nil
 }
 
-func (s *Store) migrateV6(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `ALTER TABLE bills ADD COLUMN cancelled_at TEXT`)
+func migrateV6Tx(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `ALTER TABLE bills ADD COLUMN cancelled_at TEXT`)
 	if err != nil {
 		return fmt.Errorf("migrate v6: %w", err)
 	}
 	return nil
 }
 
-func (s *Store) migrateV5(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS recurring_skips (
+func migrateV5Tx(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS recurring_skips (
 		utility_id TEXT NOT NULL REFERENCES utilities(id) ON DELETE CASCADE,
 		period_start TEXT NOT NULL,
 		PRIMARY KEY (utility_id, period_start)
@@ -152,19 +173,19 @@ func (s *Store) migrateV5(ctx context.Context) error {
 	return nil
 }
 
-func (s *Store) migrateV4(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `ALTER TABLE utilities ADD COLUMN repeats INTEGER NOT NULL DEFAULT 0 CHECK (repeats IN (0, 1))`)
+func migrateV4Tx(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `ALTER TABLE utilities ADD COLUMN repeats INTEGER NOT NULL DEFAULT 0 CHECK (repeats IN (0, 1))`)
 	if err != nil {
 		return fmt.Errorf("migrate v4: %w", err)
 	}
 	return nil
 }
 
-func (s *Store) migrateV3(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, `ALTER TABLE bill_shares ADD COLUMN paid INTEGER NOT NULL DEFAULT 0 CHECK (paid IN (0, 1))`); err != nil {
+func migrateV3Tx(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE bill_shares ADD COLUMN paid INTEGER NOT NULL DEFAULT 0 CHECK (paid IN (0, 1))`); err != nil {
 		return fmt.Errorf("migrate v3: %w", err)
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := tx.ExecContext(ctx, `
 		UPDATE bill_shares SET paid = 1
 		WHERE amount_cents <= (
 			SELECT COALESCE(SUM(amount_cents), 0)
@@ -185,14 +206,23 @@ func (s *Store) migrateV2(ctx context.Context) error {
 		return err
 	}
 	defer func() { _, _ = s.db.ExecContext(ctx, `PRAGMA foreign_keys=ON`) }()
-	for _, stmt := range migrateV2SQL {
-		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
-			preview := stmt
-			if len(preview) > 80 {
-				preview = preview[:80]
+	if err := s.withTx(ctx, func(tx *sql.Tx) error {
+		for _, stmt := range migrateV2SQL {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				preview := stmt
+				if len(preview) > 80 {
+					preview = preview[:80]
+				}
+				return fmt.Errorf("migrate v2: %s: %w", preview, err)
 			}
-			return fmt.Errorf("migrate v2: %s: %w", preview, err)
 		}
+		_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (2, ?)`, time.Now().UTC().Format(time.RFC3339Nano))
+		return err
+	}); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `PRAGMA foreign_keys=ON`); err != nil {
+		return err
 	}
 	rows, err := s.db.QueryContext(ctx, `PRAGMA foreign_key_check`)
 	if err != nil {
@@ -224,13 +254,13 @@ func dsn(path string) string {
 	return "file:" + p + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
 }
 
-func execScript(ctx context.Context, db *sql.DB, script string) error {
+func execScriptTx(ctx context.Context, tx *sql.Tx, script string) error {
 	for _, stmt := range strings.Split(script, ";") {
 		stmt = strings.TrimSpace(stmt)
 		if stmt == "" {
 			continue
 		}
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			preview := stmt
 			if len(preview) > 80 {
 				preview = preview[:80]

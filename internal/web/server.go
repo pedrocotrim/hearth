@@ -3,7 +3,9 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"html/template"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -62,6 +65,7 @@ type Server struct {
 	log          *slog.Logger
 	tmpl         *template.Template
 	static       http.Handler
+	assetVersion string
 	limiter      *rateLimiter
 	signer       *oauth.Signer
 	clientSecret string
@@ -97,17 +101,39 @@ func New(cfg config.Config, st *store.Store, log *slog.Logger) (*Server, error) 
 	if err != nil {
 		return nil, err
 	}
+	assetVersion := hashStaticFS(sub)
 	return &Server{
 		cfg:          cfg,
 		store:        st,
 		log:          log,
 		tmpl:         tmpl,
 		static:       http.StripPrefix("/static/", cacheStatic{http.FileServer(http.FS(sub))}),
+		assetVersion: assetVersion,
 		limiter:      newLimiter(limit, 10*time.Minute),
 		signer:       signer,
 		clientSecret: secret,
 		refreshGrace: map[string]rotatedRefresh{},
 	}, nil
+}
+
+func hashStaticFS(sub fs.FS) string {
+	var names []string
+	_ = fs.WalkDir(sub, ".", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			names = append(names, path)
+		}
+		return nil
+	})
+	sort.Strings(names)
+	h := sha256.New()
+	for _, name := range names {
+		_, _ = io.WriteString(h, name)
+		data, err := fs.ReadFile(sub, name)
+		if err == nil {
+			_, _ = h.Write(data)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))[:8]
 }
 
 func (s *Server) Routes() http.Handler {
@@ -242,6 +268,7 @@ func (s *Server) shell(r *http.Request, sc scope, title, active string) View {
 		CSRF:          csrfFrom(r.Context()),
 		Notice:        noticeText(r.URL.Query().Get("notice")),
 		Year:          time.Now().Year(),
+		AssetVersion:  s.assetVersion,
 		UserName:      sc.User.Name,
 		UserEmail:     sc.User.Email,
 		Fields:        map[string]string{},

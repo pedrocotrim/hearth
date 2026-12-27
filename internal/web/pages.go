@@ -557,16 +557,17 @@ func (s *Server) renderUtilities(w http.ResponseWriter, r *http.Request, sc scop
 		return
 	}
 	v.People = toPeople(members, sc.User.ID)
+	exemptByUtility, err := s.store.AllExemptionSets(r.Context(), sc.Household.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	for _, u := range utils {
 		provider := u.Provider
 		if provider == "" {
 			provider = "—"
 		}
-		exempt, err := s.store.ExemptionSet(r.Context(), sc.Household.ID, u.ID)
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
+		exempt := exemptByUtility[u.ID]
 		rowPeople := make([]Person, len(v.People))
 		for i, p := range v.People {
 			_, exempted := exempt[p.ID]

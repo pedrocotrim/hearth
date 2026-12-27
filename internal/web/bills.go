@@ -113,6 +113,12 @@ func (s *Server) splitFields(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	people := toPeople(members, sc.User.ID)
+	if billID := r.FormValue("bill_id"); token.ValidID(billID) {
+		existing, err := s.store.Bill(r.Context(), sc.Household.ID, billID)
+		if err == nil {
+			people = appendBillParticipants(people, existing)
+		}
+	}
 	form := readBillForm(r, people)
 	if err := s.resolveIncludes(r, sc, &form, people, true); err != nil {
 		s.fail(w, r, err)
@@ -177,6 +183,14 @@ func (s *Server) saveBill(w http.ResponseWriter, r *http.Request, sc scope, bill
 		return
 	}
 	people := toPeople(members, sc.User.ID)
+	if billID != "" {
+		existing, err := s.store.Bill(r.Context(), sc.Household.ID, billID)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		people = appendBillParticipants(people, existing)
+	}
 	form := readBillForm(r, people)
 	if err := s.resolveIncludes(r, sc, &form, people, false); err != nil {
 		s.fail(w, r, err)
@@ -489,6 +503,12 @@ func (s *Server) renderBillForm(w http.ResponseWriter, r *http.Request, sc scope
 		return
 	}
 	people := toPeople(members, sc.User.ID)
+	if form.Editing && form.BillID != "" {
+		existing, err := s.store.Bill(r.Context(), sc.Household.ID, form.BillID)
+		if err == nil {
+			people = appendBillParticipants(people, existing)
+		}
+	}
 	if err := s.resolveIncludes(r, sc, &form, people, false); err != nil {
 		s.fail(w, r, err)
 		return
@@ -656,6 +676,31 @@ func applyIncludeFlags(people []Person, form BillForm) []Person {
 		out[i] = p
 	}
 	return out
+}
+
+func appendBillParticipants(people []Person, b store.Bill) []Person {
+	seen := make(map[string]bool, len(people))
+	for _, p := range people {
+		seen[p.ID] = true
+	}
+	for _, sh := range b.Shares {
+		if !seen[sh.ParticipantID] {
+			seen[sh.ParticipantID] = true
+			people = append(people, Person{
+				ID:       sh.ParticipantID,
+				Name:     sh.Name,
+				Inactive: true,
+			})
+		}
+	}
+	if b.PaidByParticipantID != "" && !seen[b.PaidByParticipantID] {
+		people = append(people, Person{
+			ID:       b.PaidByParticipantID,
+			Name:     b.PaidByName,
+			Inactive: true,
+		})
+	}
+	return people
 }
 
 func includedPeople(form BillForm, people []Person) []Person {

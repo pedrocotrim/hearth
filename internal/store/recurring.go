@@ -21,13 +21,28 @@ func (s *Store) SetRepeats(ctx context.Context, householdID, utilityID string, r
 	if n == 0 {
 		return ErrNotFound
 	}
+	s.invalidateRecurring(householdID)
 	return nil
+}
+
+func (s *Store) invalidateRecurring(householdID string) {
+	s.recurringMu.Lock()
+	delete(s.lastRecurringDay, householdID)
+	s.recurringMu.Unlock()
 }
 
 // EnsureRecurring copies the latest bill of each repeating utility into each
 // month whose period has started. A utility is skipped when someone on that
 // bill is no longer active, so the copy cannot change who shares it.
 func (s *Store) EnsureRecurring(ctx context.Context, householdID string, today time.Time) error {
+	day := calendarDate(today)
+	s.recurringMu.Lock()
+	if s.lastRecurringDay[householdID] == day {
+		s.recurringMu.Unlock()
+		return nil
+	}
+	s.recurringMu.Unlock()
+
 	utils, err := s.Utilities(ctx, householdID)
 	if err != nil {
 		return err
@@ -40,6 +55,9 @@ func (s *Store) EnsureRecurring(ctx context.Context, householdID string, today t
 			return err
 		}
 	}
+	s.recurringMu.Lock()
+	s.lastRecurringDay[householdID] = day
+	s.recurringMu.Unlock()
 	return nil
 }
 

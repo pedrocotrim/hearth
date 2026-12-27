@@ -5,10 +5,10 @@
 <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"responseHandling":[{"code":"204","swap":false},{"code":"422","swap":true},{"code":"429","swap":true},{"code":"[23]..","swap":true},{"code":"[45]..","swap":false,"error":true}]}'>
 <title>{{.Title}} · Hearth</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/app.css">
-<script src="/static/htmx.min.js" defer></script>
-<script src="/static/chart.umd.js?v=2" defer></script>
-<script src="/static/ui.js?v=2" defer></script>
+<link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
+<script src="/static/htmx.min.js?v={{.AssetVersion}}" defer></script>
+<script src="/static/chart.umd.js?v={{.AssetVersion}}" defer></script>
+<script src="/static/ui.js?v={{.AssetVersion}}" defer></script>
 {{end}}
 
 {{define "mark"}}
@@ -381,7 +381,7 @@
       <label class="check">
         <input type="checkbox" name="include_{{.ID}}" value="1" {{if .Included}}checked{{end}}
           hx-get="/bills/split-fields" hx-trigger="change" hx-target="#split-fields" hx-swap="outerHTML" hx-include="#bill-form" hx-push-url="false">
-        {{.Name}}{{if not .HasAccount}} <span class="muted">no account</span>{{end}}
+        {{.Name}}{{if .Inactive}} <span class="muted">removed</span>{{else if not .HasAccount}} <span class="muted">no account</span>{{end}}
       </label>
       {{end}}
     </div>
@@ -448,7 +448,7 @@
 {{template "alert" .}}
 <form id="bill-form" class="stack panel" method="post" action="{{if .Form.Editing}}/bills/{{.Form.BillID}}{{else}}/bills{{end}}">
   <input type="hidden" name="_csrf" value="{{.CSRF}}">
-  {{if .Form.Editing}}<input type="hidden" name="editing" value="1">{{end}}
+  {{if .Form.Editing}}<input type="hidden" name="editing" value="1"><input type="hidden" name="bill_id" value="{{.Form.BillID}}">{{end}}
   <label>Utility
     <select name="utility_id" required
       hx-get="/bills/split-fields" hx-trigger="change" hx-target="#split-fields" hx-swap="outerHTML" hx-include="#bill-form" hx-push-url="false">
@@ -476,7 +476,7 @@
     <select name="paid_by">
       <option value="" {{if eq .Form.PaidBy ""}}selected{{end}}>Not paid yet</option>
       {{range .People}}
-      <option value="{{.ID}}" {{if eq $.Form.PaidBy .ID}}selected{{end}}>{{.Name}}</option>
+      <option value="{{.ID}}" {{if eq $.Form.PaidBy .ID}}selected{{end}}>{{.Name}}{{if .Inactive}} (removed){{end}}</option>
       {{end}}
     </select>
   </label>

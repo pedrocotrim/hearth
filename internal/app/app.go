@@ -53,11 +53,14 @@ func UseRemote(raw string) (*Running, error) {
 	return &Running{URL: u.String()}, nil
 }
 
+const maxLogBytes int64 = 5 << 20
+
 // ServeLocal listens on 127.0.0.1 with an ephemeral port and serves Hearth from dataFile.
 func ServeLocal(dataFile, logFile string) (*Running, error) {
 	if err := os.MkdirAll(filepath.Dir(dataFile), 0o755); err != nil {
 		return nil, err
 	}
+	rotateLog(logFile, maxLogBytes)
 	lf, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return nil, err
@@ -127,6 +130,16 @@ func (r *Running) Close() error {
 		r.log.Close()
 	}
 	return err
+}
+
+func rotateLog(path string, maxBytes int64) {
+	info, err := os.Stat(path)
+	if err != nil || info.Size() < maxBytes {
+		return
+	}
+	backup := path + ".1"
+	_ = os.Remove(backup)
+	_ = os.Rename(path, backup)
 }
 
 func getenv(key, fallback string) string {

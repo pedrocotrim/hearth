@@ -14,7 +14,8 @@ type View struct {
 	CSRF    string
 	Notice  string
 	Error   string
-	Year    int
+	Year         int
+	AssetVersion string
 
 	UserName      string
 	UserEmail     string
@@ -118,6 +119,7 @@ type Person struct {
 	IsSelf      bool
 	IsOwner     bool
 	HasAccount  bool
+	Inactive    bool
 	Included    bool
 	Contributed string
 }

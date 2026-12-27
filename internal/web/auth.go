@@ -291,10 +291,11 @@ func (s *Server) postAcceptInvite(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) authBase(r *http.Request, title string) View {
 	return View{
-		Title:  title,
-		CSRF:   csrfFrom(r.Context()),
-		Year:   time.Now().Year(),
-		Fields: map[string]string{},
+		Title:        title,
+		CSRF:         csrfFrom(r.Context()),
+		Year:         time.Now().Year(),
+		AssetVersion: s.assetVersion,
+		Fields:       map[string]string{},
 	}
 }
 

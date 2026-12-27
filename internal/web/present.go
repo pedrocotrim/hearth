@@ -511,6 +511,10 @@ func spendingChart(bills []store.Bill, mode, currency string) string {
 	for i := range people {
 		people[i].color = personColors[i%len(personColors)]
 	}
+	minStart := end.AddDate(0, -23, 0)
+	if start.Before(minStart) {
+		start = minStart
+	}
 	var months []time.Time
 	for m := start; !m.After(end); m = m.AddDate(0, 1, 0) {
 		months = append(months, m)
