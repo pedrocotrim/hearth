@@ -166,3 +166,35 @@ func (s *Store) SetRefreshHousehold(ctx context.Context, raw, householdID string
 	}
 	return nil
 }
+
+func (s *Store) RevokeOtherRefreshes(ctx context.Context, userID, keepRaw string) error {
+	now := fmtTS(time.Now().UTC())
+	var keepFamily string
+	if keepRaw != "" {
+		err := s.db.QueryRowContext(ctx, `SELECT family_id FROM oauth_refresh_tokens WHERE token_hash = ?`, hashToken(keepRaw)).Scan(&keepFamily)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	if keepFamily == "" {
+		_, err := s.db.ExecContext(ctx, `UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`, now, userID)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE user_id = ? AND family_id != ? AND revoked_at IS NULL`, now, userID, keepFamily)
+	return err
+}
+
+func (s *Store) PruneExpired(ctx context.Context, now time.Time) error {
+	nowStr := fmtTS(now.UTC())
+	revokedCut := fmtTS(now.UTC().Add(-7 * 24 * time.Hour))
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM oauth_codes WHERE expires_at < ?`, nowStr); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM oauth_refresh_tokens WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)`, nowStr, revokedCut); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM invites WHERE accepted_at IS NULL AND expires_at < ?`, nowStr); err != nil {
+		return err
+	}
+	return nil
+}

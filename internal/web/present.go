@@ -84,6 +84,8 @@ func noticeText(code string) string {
 		return "Household name updated."
 	case "provider":
 		return "Recorded who paid the provider."
+	case "password":
+		return "Password updated."
 	default:
 		return ""
 	}
@@ -147,7 +149,7 @@ func presentBillRow(b store.Bill, selfID, currency string) BillRow {
 	}
 }
 
-func presentBill(b store.Bill, selfID, currency string, canDelete, canCancel, canRestore bool) BillDetail {
+func presentBill(b store.Bill, selfID, currency string, canDelete, canCancel, canRestore, canManageShares bool) BillDetail {
 	status := b.Status()
 	cancelled := b.Cancelled()
 	awaiting := !cancelled && b.PaidByParticipantID == ""
@@ -198,6 +200,7 @@ func presentBill(b store.Bill, selfID, currency string, canDelete, canCancel, ca
 		if cancelled {
 			leftLabel = "Cancelled"
 		}
+		canToggle := !cancelled && !covered && (canManageShares || sh.ParticipantID == selfID)
 		detail.Shares = append(detail.Shares, ShareRow{
 			UserID:   sh.ParticipantID,
 			Name:     sh.Name,
@@ -206,8 +209,8 @@ func presentBill(b store.Bill, selfID, currency string, canDelete, canCancel, ca
 			Left:     leftLabel,
 			Weight:   sh.Weight,
 			Covered:  covered,
-			Payable:  !cancelled && !covered && !sh.Paid,
-			CanClear: !cancelled && !covered && sh.Paid,
+			Payable:  canToggle && !sh.Paid,
+			CanClear: canToggle && sh.Paid,
 		})
 	}
 	return detail

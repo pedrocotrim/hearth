@@ -169,10 +169,41 @@ func (l *rateLimiter) allow(key string) bool {
 	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.hits) > 10000 {
-		l.hits = map[string][]time.Time{}
-	}
 	cut := now.Add(-l.window)
+	if len(l.hits) > 10000 {
+		for k, times := range l.hits {
+			kept := times[:0]
+			for _, ts := range times {
+				if ts.After(cut) {
+					kept = append(kept, ts)
+				}
+			}
+			if len(kept) == 0 {
+				delete(l.hits, k)
+			} else {
+				l.hits[k] = kept
+			}
+		}
+		if len(l.hits) > 10000 {
+			for len(l.hits) > 10000 {
+				var oldestKey string
+				var oldestTime time.Time
+				first := true
+				for k, times := range l.hits {
+					last := times[len(times)-1]
+					if first || last.Before(oldestTime) {
+						first = false
+						oldestKey = k
+						oldestTime = last
+					}
+				}
+				if first {
+					break
+				}
+				delete(l.hits, oldestKey)
+			}
+		}
+	}
 	prev := l.hits[key]
 	kept := prev[:0]
 	for _, ts := range prev {

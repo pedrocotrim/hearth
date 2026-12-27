@@ -127,13 +127,13 @@ func (s *Server) postAuthorize(w http.ResponseWriter, r *http.Request) {
 		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash(), []byte(password))
 		v.Error = "Email or password is incorrect."
 		s.prepareOAuthForm(w, r, &v)
-		s.render(w, http.StatusOK, "auth", v)
+		s.render(w, http.StatusUnprocessableEntity, "auth", v)
 		return
 	}
 	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) != nil {
 		v.Error = "Email or password is incorrect."
 		s.prepareOAuthForm(w, r, &v)
-		s.render(w, http.StatusOK, "auth", v)
+		s.render(w, http.StatusUnprocessableEntity, "auth", v)
 		return
 	}
 	s.beginGrant(w, r, user, v.Token)
@@ -190,6 +190,10 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request) {
+	if !s.limiter.allow("oauth:" + clientIP(r, s.cfg.TrustProxy)) {
+		oauthError(w, "too_many_requests", http.StatusTooManyRequests)
+		return
+	}
 	if err := r.ParseForm(); err != nil {
 		oauthError(w, "invalid_request", http.StatusBadRequest)
 		return
@@ -242,6 +246,10 @@ func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) oauthRevoke(w http.ResponseWriter, r *http.Request) {
+	if !s.limiter.allow("oauth:" + clientIP(r, s.cfg.TrustProxy)) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
 	if err := r.ParseForm(); err != nil {
 		w.WriteHeader(http.StatusOK)
 		return

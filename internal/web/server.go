@@ -11,11 +11,13 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"hearth/internal/config"
 	"hearth/internal/oauth"
 	"hearth/internal/store"
+	"hearth/internal/token"
 )
 
 //go:embed templates/*.html
@@ -47,6 +49,13 @@ const (
 
 var errNoHousehold = errors.New("no household")
 
+type rotatedRefresh struct {
+	userID      string
+	householdID string
+	nextRaw     string
+	until       time.Time
+}
+
 type Server struct {
 	cfg          config.Config
 	store        *store.Store
@@ -56,6 +65,8 @@ type Server struct {
 	limiter      *rateLimiter
 	signer       *oauth.Signer
 	clientSecret string
+	refreshMu    sync.Mutex
+	refreshGrace map[string]rotatedRefresh
 }
 
 func New(cfg config.Config, st *store.Store, log *slog.Logger) (*Server, error) {
@@ -95,6 +106,7 @@ func New(cfg config.Config, st *store.Store, log *slog.Logger) (*Server, error) 
 		limiter:      newLimiter(limit, 10*time.Minute),
 		signer:       signer,
 		clientSecret: secret,
+		refreshGrace: map[string]rotatedRefresh{},
 	}, nil
 }
 
@@ -107,6 +119,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /register", s.getRegister)
 	mux.HandleFunc("POST /register", s.postRegister)
 	mux.HandleFunc("POST /logout", s.auth(s.postLogout))
+	mux.HandleFunc("GET /account", s.auth(s.getAccount))
+	mux.HandleFunc("POST /account/password", s.auth(s.postChangePassword))
 	mux.HandleFunc("GET /oauth/authorize", s.getAuthorize)
 	mux.HandleFunc("POST /oauth/authorize", s.postAuthorize)
 	mux.HandleFunc("GET /oauth/callback", s.oauthCallback)
@@ -328,7 +342,7 @@ func (s *Server) optionalUser(w http.ResponseWriter, r *http.Request) (store.Acc
 	if refreshRaw == "" {
 		return store.Access{}, store.User{}, false
 	}
-	userID, householdID, next, err := s.store.RotateRefresh(r.Context(), refreshRaw, oauth.ClientID, refreshTTL)
+	userID, householdID, next, err := s.rotateRefreshGrace(r.Context(), refreshRaw)
 	if err != nil {
 		s.clearCookie(w, accessCookie)
 		s.clearCookie(w, refreshCookie)
@@ -343,6 +357,36 @@ func (s *Server) optionalUser(w http.ResponseWriter, r *http.Request) (store.Acc
 		return store.Access{}, store.User{}, false
 	}
 	return store.Access{UserID: user.ID, HouseholdID: householdID, RefreshRaw: next}, user, true
+}
+
+func (s *Server) rotateRefreshGrace(ctx context.Context, refreshRaw string) (userID, householdID, nextRaw string, err error) {
+	hash := token.Hash(refreshRaw)
+	now := time.Now()
+	s.refreshMu.Lock()
+	if entry, ok := s.refreshGrace[hash]; ok && now.Before(entry.until) {
+		s.refreshMu.Unlock()
+		return entry.userID, entry.householdID, entry.nextRaw, nil
+	}
+	userID, householdID, nextRaw, err = s.store.RotateRefresh(ctx, refreshRaw, oauth.ClientID, refreshTTL)
+	if err != nil {
+		s.refreshMu.Unlock()
+		return "", "", "", err
+	}
+	if len(s.refreshGrace) > 256 {
+		for k, v := range s.refreshGrace {
+			if !now.Before(v.until) {
+				delete(s.refreshGrace, k)
+			}
+		}
+	}
+	s.refreshGrace[hash] = rotatedRefresh{
+		userID:      userID,
+		householdID: householdID,
+		nextRaw:     nextRaw,
+		until:       now.Add(15 * time.Second),
+	}
+	s.refreshMu.Unlock()
+	return userID, householdID, nextRaw, nil
 }
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {

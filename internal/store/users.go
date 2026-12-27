@@ -34,6 +34,21 @@ func (s *Store) UserByID(ctx context.Context, id string) (User, error) {
 	return scanUser(row)
 }
 
+func (s *Store) UpdatePassword(ctx context.Context, userID, passwordHash string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, passwordHash, userID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 type scanner interface {
 	Scan(dest ...any) error
 }

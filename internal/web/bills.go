@@ -309,7 +309,20 @@ func (s *Server) postSharePaid(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	err := s.store.SetSharePaid(r.Context(), sc.Household.ID, billID, participantID, paid)
+	bill, err := s.store.Bill(r.Context(), sc.Household.ID, billID)
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !sc.owner() && bill.PaidByParticipantID != sc.SelfID && participantID != sc.SelfID {
+		http.Error(w, "Only the household owner, the bill payer, or that person can update this share.", http.StatusForbidden)
+		return
+	}
+	err = s.store.SetSharePaid(r.Context(), sc.Household.ID, billID, participantID, paid)
 	switch {
 	case err == nil:
 		notice := "unpaid"
@@ -535,11 +548,12 @@ func (s *Server) renderBill(w http.ResponseWriter, r *http.Request, sc scope, bi
 	canDelete := !bill.Cancelled() && !hasPaidShares && isManager
 	canCancel := !bill.Cancelled() && (bill.PaidByParticipantID != "" || hasPaidShares) && isManager
 	canRestore := bill.Cancelled() && isManager
+	canManageShares := sc.owner() || bill.PaidByParticipantID == sc.SelfID
 	v := s.shell(r, sc, bill.UtilityName, "bills")
 	v.Content = "bill-show"
 	v.Error = errMsg
 	v.People = toPeople(members, sc.User.ID)
-	v.Bill = presentBill(bill, sc.SelfID, sc.Household.Currency, canDelete, canCancel, canRestore)
+	v.Bill = presentBill(bill, sc.SelfID, sc.Household.Currency, canDelete, canCancel, canRestore, canManageShares)
 	s.render(w, status, "app", v)
 }
 

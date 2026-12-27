@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -86,7 +87,7 @@ func (s *Server) postRegister(w http.ResponseWriter, r *http.Request) {
 	case v.Token != "" && !strings.EqualFold(email, v.InviteEmail):
 		v.Error = "Use the invited email address."
 		v.Email = v.InviteEmail
-	case len(password) < 10:
+	case utf8.RuneCountInString(password) < 10:
 		v.Error = "Use a password of at least 10 characters."
 	case len(password) > 72:
 		v.Error = "Use a password of at most 72 characters."
@@ -130,6 +131,59 @@ func (s *Server) postLogout(w http.ResponseWriter, r *http.Request) {
 	s.clearCookie(w, accessCookie)
 	s.clearCookie(w, refreshCookie)
 	s.redirect(w, r, "/login")
+}
+
+func (s *Server) getAccount(w http.ResponseWriter, r *http.Request) {
+	sc, err := s.scope(w, r)
+	if err != nil && !errors.Is(err, errNoHousehold) {
+		s.fail(w, r, err)
+		return
+	}
+	v := s.shell(r, sc, "Account", "")
+	v.Content = "account"
+	s.render(w, http.StatusOK, "app", v)
+}
+
+func (s *Server) postChangePassword(w http.ResponseWriter, r *http.Request) {
+	sc, err := s.scope(w, r)
+	if err != nil && !errors.Is(err, errNoHousehold) {
+		s.fail(w, r, err)
+		return
+	}
+	current := r.FormValue("current_password")
+	next := r.FormValue("new_password")
+	confirm := r.FormValue("confirm_password")
+	var msg string
+	switch {
+	case bcrypt.CompareHashAndPassword([]byte(sc.User.PasswordHash), []byte(current)) != nil:
+		msg = "Current password is incorrect."
+	case utf8.RuneCountInString(next) < 10:
+		msg = "Use a password of at least 10 characters."
+	case len(next) > 72:
+		msg = "Use a password of at most 72 characters."
+	case next != confirm:
+		msg = "New password confirmation does not match."
+	}
+	if msg != "" {
+		v := s.shell(r, sc, "Account", "")
+		v.Content = "account"
+		v.Error = msg
+		s.render(w, http.StatusUnprocessableEntity, "app", v)
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(next), bcryptCost)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := s.store.UpdatePassword(r.Context(), sc.User.ID, string(hash)); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := s.store.RevokeOtherRefreshes(r.Context(), sc.User.ID, sc.Access.RefreshRaw); err != nil {
+		s.log.Error("revoke other refreshes", "err", err)
+	}
+	s.redirect(w, r, "/account?notice=password")
 }
 
 func (s *Server) getInvite(w http.ResponseWriter, r *http.Request) {

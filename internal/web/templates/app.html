@@ -80,6 +80,7 @@
       {{end}}
       <div class="side-foot">
         <p class="who"><strong>{{.UserName}}</strong><span>{{.UserEmail}}</span></p>
+        <a class="linkish" href="/account">Account</a>
         <form method="post" action="/logout">
           <input type="hidden" name="_csrf" value="{{.CSRF}}">
           <button class="linkish" type="submit">Log out</button>
@@ -105,6 +106,27 @@
   </dialog>
 </body>
 </html>
+{{end}}
+
+{{define "account"}}
+<header class="page-head">
+  <div>
+    <h1>Account</h1>
+    <p class="lede">Signed in as {{.UserEmail}}.</p>
+  </div>
+</header>
+{{template "alert" .}}
+<form method="post" action="/account/password" class="panel stack">
+  <input type="hidden" name="_csrf" value="{{.CSRF}}">
+  <h2>Change password</h2>
+  <label>Current password<input type="password" name="current_password" autocomplete="current-password" required></label>
+  <label>New password<input type="password" name="new_password" autocomplete="new-password" required minlength="10" maxlength="72"></label>
+  <label>Confirm new password<input type="password" name="confirm_password" autocomplete="new-password" required minlength="10" maxlength="72"></label>
+  <div class="cluster">
+    <button class="btn primary" type="submit">Update password</button>
+  </div>
+  <p class="fine">Updating your password signs out your other sessions.</p>
+</form>
 {{end}}
 
 {{define "login"}}
