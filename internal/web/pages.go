@@ -547,7 +547,11 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, sc scope,
 		}
 	}
 	for i := range v.MemberRows {
-		v.MemberRows[i].Contributed = contributionLabel(contributed[v.MemberRows[i].ID], total, sc.Household.Currency)
+		cents := contributed[v.MemberRows[i].ID]
+		v.MemberRows[i].Contributed = contributionLabel(cents, total, sc.Household.Currency)
+		if total > 0 && cents > 0 {
+			v.MemberRows[i].ContributedPct = int((cents*100 + total/2) / total)
+		}
 	}
 	v.DraftCurrency = draftCurrency
 	if !money.Valid(v.DraftCurrency) {
@@ -608,12 +612,13 @@ func (s *Server) renderUtilities(w http.ResponseWriter, r *http.Request, sc scop
 			rowPeople[i] = p
 		}
 		v.UtilityRows = append(v.UtilityRows, UtilityRow{
-			ID:       u.ID,
-			Name:     u.Name,
-			Provider: provider,
-			Category: categoryLabel(u.Category),
-			Repeats:  u.Repeats,
-			People:   rowPeople,
+			ID:          u.ID,
+			Name:        u.Name,
+			Provider:    provider,
+			Category:    categoryLabel(u.Category),
+			CategoryKey: u.Category,
+			Repeats:     u.Repeats,
+			People:      rowPeople,
 		})
 	}
 	s.render(w, status, "app", "utilities", sh, v)

@@ -6,22 +6,37 @@
   </div>
 </header>
 {{template "alert" .}}
-<form method="post" action="/account/password" class="panel stack">
-  <input type="hidden" name="_csrf" value="{{.CSRF}}">
-  <h2>Change password</h2>
-  <label>Current password<input type="password" name="current_password" autocomplete="current-password" required></label>
-  <label>New password<input type="password" name="new_password" autocomplete="new-password" required minlength="10" maxlength="72"></label>
-  <label>Confirm new password<input type="password" name="confirm_password" autocomplete="new-password" required minlength="10" maxlength="72"></label>
-  <div class="cluster">
-    <button class="btn primary" type="submit">Update password</button>
-  </div>
-  <p class="fine">Updating your password signs out your other sessions.</p>
-</form>
+<div class="two-col">
+  <form method="post" action="/account/password" class="panel stack">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <h2>Change password</h2>
+    <label>Current password<input type="password" name="current_password" autocomplete="current-password" required></label>
+    <label>New password<input type="password" name="new_password" autocomplete="new-password" required minlength="10" maxlength="72"></label>
+    <label>Confirm new password<input type="password" name="confirm_password" autocomplete="new-password" required minlength="10" maxlength="72"></label>
+    <div class="cluster">
+      <button class="btn primary" type="submit">Update password</button>
+    </div>
+    <p class="fine">Updating your password signs out your other sessions.</p>
+  </form>
+  <section class="panel stack" style="align-content:start">
+    <div>
+      <h2>Appearance</h2>
+      <p class="fine">Defaults to your operating system preference.</p>
+    </div>
+    <div class="segmented" role="group" aria-label="Color theme">
+      <button type="button" data-theme-choice="system" aria-pressed="true">System</button>
+      <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+      <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+    </div>
+  </section>
+</div>
 {{end}}
 
 {{define "login"}}
-<h1>Log in</h1>
-<p class="lede">Split utility bills with the people you live with.</p>
+<div>
+  <h1>Log in</h1>
+  <p class="lede">Split utility bills with the people you live with.</p>
+</div>
 {{if .InviteHousehold}}<p class="notice">You're joining {{.InviteHousehold}}.</p>{{end}}
 {{template "alert" .}}
 <form method="post" action="/oauth/authorize" class="stack">
@@ -35,16 +50,18 @@
   <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
   <button class="btn primary" type="submit">Log in</button>
 </form>
-<p class="muted">New here? <a href="/register{{if .Token}}?invite={{.Token}}{{end}}">Create an account</a></p>
+<p class="fine">New here? <a href="/register{{if .Token}}?invite={{.Token}}{{end}}">Create an account</a></p>
 {{end}}
 
 {{define "register"}}
-<h1>Create your account</h1>
-{{if .InviteHousehold}}
-<p class="lede">This account joins {{.InviteHousehold}} as {{.InviteEmail}}.</p>
-{{else}}
-<p class="lede">Then you'll make a household and start the ledger.</p>
-{{end}}
+<div>
+  <h1>Create your account</h1>
+  {{if .InviteHousehold}}
+  <p class="lede">This account joins {{.InviteHousehold}} as {{.InviteEmail}}.</p>
+  {{else}}
+  <p class="lede">Then you'll make a household and start the ledger.</p>
+  {{end}}
+</div>
 {{template "alert" .}}
 <form method="post" action="/register" class="stack">
   <input type="hidden" name="_csrf" value="{{.CSRF}}">
@@ -58,18 +75,20 @@
   <label>Password<input type="password" name="password" autocomplete="new-password" required minlength="10" maxlength="72"></label>
   <button class="btn primary" type="submit">Create account</button>
 </form>
-<p class="muted">Already have an account? <a href="/login{{if .Token}}?invite={{.Token}}{{end}}">Log in</a></p>
+<p class="fine">Already have an account? <a href="/login{{if .Token}}?invite={{.Token}}{{end}}">Log in</a></p>
 {{end}}
 
 {{define "invite"}}
-<h1>{{if .InviteHousehold}}Join {{.InviteHousehold}}{{else}}Invite{{end}}</h1>
+<div>
+  <h1>{{if .InviteHousehold}}Join {{.InviteHousehold}}{{else}}Invite{{end}}</h1>
+  {{if .InviteEmail}}<p class="lede">This invite is for {{.InviteEmail}}.</p>{{end}}
+</div>
 {{template "alert" .}}
-{{if .InviteEmail}}<p class="lede">This invite is for {{.InviteEmail}}.</p>{{end}}
 {{if .AlreadyMember}}
   <p>You're already in this household.</p>
   <a class="btn primary" href="/">Go to the ledger</a>
 {{else if .EmailMismatch}}
-  <p>You're logged in as {{.UserEmail}}. Log out, then sign in as {{.InviteEmail}}.</p>
+  <p class="fine">You're logged in as {{.UserEmail}}. Log out, then sign in as {{.InviteEmail}}.</p>
   <form method="post" action="/logout">
     <input type="hidden" name="_csrf" value="{{.CSRF}}">
     <button class="btn" type="submit">Log out</button>
@@ -85,6 +104,6 @@
     <a class="btn" href="/login?invite={{.Token}}">Log in</a>
   </div>
 {{else}}
-  <p class="muted"><a href="/login">Back to log in</a></p>
+  <p class="fine"><a href="/login">Back to log in</a></p>
 {{end}}
 {{end}}

@@ -136,7 +136,7 @@ func (s *Server) getAccount(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	sh := s.shell(r, sc, "Account", "")
+	sh := s.shell(r, sc, "Account", "account")
 	s.render(w, http.StatusOK, "app", "account", sh, AccountView{Shell: sh})
 }
 
@@ -161,7 +161,7 @@ func (s *Server) postChangePassword(w http.ResponseWriter, r *http.Request) {
 		msg = "New password confirmation does not match."
 	}
 	if msg != "" {
-		sh := s.shell(r, sc, "Account", "")
+		sh := s.shell(r, sc, "Account", "account")
 		sh.Error = msg
 		s.render(w, http.StatusUnprocessableEntity, "app", "account", sh, AccountView{Shell: sh})
 		return

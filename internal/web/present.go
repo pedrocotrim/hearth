@@ -98,6 +98,7 @@ func toPeople(members []store.Member, self string) []Person {
 		out = append(out, Person{
 			ID:         m.ParticipantID,
 			Name:       m.Name,
+			Initials:   initials(m.Name),
 			Email:      m.Email,
 			Role:       m.Role,
 			Joined:     m.Joined.In(time.Local).Format("Jan 2, 2006"),

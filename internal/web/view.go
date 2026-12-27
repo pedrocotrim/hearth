@@ -180,17 +180,19 @@ type BillRow struct {
 }
 
 type Person struct {
-	ID          string
-	Name        string
-	Email       string
-	Role        string
-	Joined      string
-	IsSelf      bool
-	IsOwner     bool
-	HasAccount  bool
-	Inactive    bool
-	Included    bool
-	Contributed string
+	ID             string
+	Name           string
+	Initials       string
+	Email          string
+	Role           string
+	Joined         string
+	IsSelf         bool
+	IsOwner        bool
+	HasAccount     bool
+	Inactive       bool
+	Included       bool
+	Contributed    string
+	ContributedPct int
 }
 
 type UtilityOption struct {
@@ -199,12 +201,13 @@ type UtilityOption struct {
 }
 
 type UtilityRow struct {
-	ID       string
-	Name     string
-	Provider string
-	Category string
-	Repeats  bool
-	People   []Person
+	ID          string
+	Name        string
+	Provider    string
+	Category    string
+	CategoryKey string
+	Repeats     bool
+	People      []Person
 }
 
 type InviteRow struct {
